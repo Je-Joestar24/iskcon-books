@@ -1,0 +1,40 @@
+name: Deploy
+
+on:
+  push:
+    branches:
+      - staging
+      - main
+
+jobs:
+  deploy-staging:
+    if: github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t iskcon-books-api:staging -f apps/api/Dockerfile .
+
+      # Add your staging deployment steps here:
+      # - Push to container registry
+      # - Deploy to staging server
+      - name: Deploy to staging
+        run: echo "Add staging deployment commands here"
+
+  deploy-production:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t iskcon-books-api:latest -f apps/api/Dockerfile .
+
+      # Add your production deployment steps here:
+      # - Push to container registry
+      # - Deploy to production server
+      - name: Deploy to production
+        run: echo "Add production deployment commands here"

@@ -1,0 +1,265 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  COORDINATOR
+  VOLUNTEER
+}
+
+enum UserStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
+enum BookSize {
+  SMALL
+  MEDIUM
+  LARGE
+}
+
+enum DistributionStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+}
+
+enum StockSource {
+  TEMPLE
+  PERSONAL
+}
+
+enum PaymentType {
+  FREE
+  PAID
+}
+
+enum StockMovementType {
+  PURCHASE_IN
+  ALLOCATION_OUT
+  DISTRIBUTION_OUT
+  ADJUSTMENT
+  RETURN_IN
+}
+
+enum LedgerEntryType {
+  CHARGE
+  PAYMENT
+  ADJUSTMENT
+  CREDIT
+}
+
+// ─── Models ──────────────────────────────────────────────
+
+model User {
+  id           String     @id @default(uuid())
+  identifier   String     @unique
+  passwordHash String
+  name         String
+  role         UserRole   @default(VOLUNTEER)
+  status       UserStatus @default(PENDING)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  distributions         DistributionBatch[] @relation("VolunteerDistributions")
+  approvedDistributions DistributionBatch[] @relation("ApproverDistributions")
+  stockMovements        StockMovement[]
+  ledgerEntries         LedgerEntry[]
+  allocations           Allocation[]
+  auditEvents           AuditEvent[]
+
+  @@index([role])
+  @@index([status])
+}
+
+model Book {
+  id        String   @id @default(uuid())
+  title     String
+  author    String?
+  size      BookSize
+  sku       String?  @unique
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  distributionLines DistributionLine[]
+  stockMovements    StockMovement[]
+  priceRules        PriceRule[]
+  allocations       Allocation[]
+
+  @@index([isActive, sortOrder])
+  @@index([size])
+}
+
+model DistributionBatch {
+  id            String             @id @default(uuid())
+  volunteerId   String
+  volunteer     User               @relation("VolunteerDistributions", fields: [volunteerId], references: [id])
+  status        DistributionStatus @default(DRAFT)
+  stockSource   StockSource
+  paymentType   PaymentType
+  sessionTotal  Decimal?           @db.Decimal(10, 2)
+  paidToTemple  Boolean?
+  paymentMethod String?
+  notes         String?
+  approvedById  String?
+  approvedBy    User?              @relation("ApproverDistributions", fields: [approvedById], references: [id])
+  approvedAt    DateTime?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  lines DistributionLine[]
+
+  @@index([volunteerId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([stockSource])
+}
+
+model DistributionLine {
+  id        String            @id @default(uuid())
+  batchId   String
+  batch     DistributionBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  bookId    String
+  book      Book              @relation(fields: [bookId], references: [id])
+  quantity  Int
+  unitPrice Decimal?          @db.Decimal(10, 2)
+  createdAt DateTime          @default(now())
+
+  @@index([batchId])
+  @@index([bookId])
+}
+
+/// Append-only. Never UPDATE or DELETE rows.
+model StockMovement {
+  id            String            @id @default(uuid())
+  bookId        String
+  book          Book              @relation(fields: [bookId], references: [id])
+  movementType  StockMovementType
+  quantity      Int
+  referenceType String?
+  referenceId   String?
+  performedById String
+  performedBy   User              @relation(fields: [performedById], references: [id])
+  notes         String?
+  createdAt     DateTime          @default(now())
+
+  @@index([bookId])
+  @@index([movementType])
+  @@index([createdAt])
+}
+
+/// Append-only. Never UPDATE or DELETE rows.
+model LedgerEntry {
+  id            String          @id @default(uuid())
+  userId        String
+  user          User            @relation(fields: [userId], references: [id])
+  entryType     LedgerEntryType
+  amount        Decimal         @db.Decimal(10, 2)
+  referenceType String?
+  referenceId   String?
+  description   String?
+  createdAt     DateTime        @default(now())
+
+  @@index([userId])
+  @@index([entryType])
+  @@index([createdAt])
+}
+
+model PriceRule {
+  id         String    @id @default(uuid())
+  bookId     String
+  book       Book      @relation(fields: [bookId], references: [id])
+  price      Decimal   @db.Decimal(10, 2)
+  isActive   Boolean   @default(true)
+  validFrom  DateTime  @default(now())
+  validUntil DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([bookId, isActive])
+}
+
+model Promotion {
+  id          String    @id @default(uuid())
+  name        String
+  description String?
+  discountPct Decimal?  @db.Decimal(5, 2)
+  discountAmt Decimal?  @db.Decimal(10, 2)
+  isActive    Boolean   @default(true)
+  validFrom   DateTime
+  validUntil  DateTime?
+  createdAt   DateTime  @default(now())
+}
+
+model Allocation {
+  id           String    @id @default(uuid())
+  volunteerId  String
+  volunteer    User      @relation(fields: [volunteerId], references: [id])
+  bookId       String
+  book         Book      @relation(fields: [bookId], references: [id])
+  quantity     Int
+  status       String    @default("PENDING")
+  approvedById String?
+  approvedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([volunteerId])
+  @@index([bookId])
+  @@index([status])
+}
+
+model PurchaseOrder {
+  id          String    @id @default(uuid())
+  supplier    String?
+  status      String    @default("DRAFT")
+  totalAmount Decimal?  @db.Decimal(10, 2)
+  orderedAt   DateTime?
+  receivedAt  DateTime?
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  lines PurchaseOrderLine[]
+}
+
+model PurchaseOrderLine {
+  id              String        @id @default(uuid())
+  purchaseOrderId String
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  bookId          String
+  quantity        Int
+  unitCost        Decimal?      @db.Decimal(10, 2)
+  createdAt       DateTime      @default(now())
+
+  @@index([purchaseOrderId])
+}
+
+/// Append-only. Never UPDATE or DELETE rows.
+model AuditEvent {
+  id         String   @id @default(uuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id])
+  action     String
+  entityType String
+  entityId   String
+  summary    String
+  meta       Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorId])
+  @@index([action])
+  @@index([createdAt])
+}
