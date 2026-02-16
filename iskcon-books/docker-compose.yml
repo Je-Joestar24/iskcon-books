@@ -1,18 +1,25 @@
 version: "3.8"
 
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: iskcon-postgres
+  mongo:
+    image: mongo:7
+    container_name: iskcon-mongo
     restart: unless-stopped
-    environment:
-      POSTGRES_USER: iskcon
-      POSTGRES_PASSWORD: iskcon_dev
-      POSTGRES_DB: iskcon_books
+    command: ["--replSet", "rs0", "--bind_ip_all"]
     ports:
-      - "5432:5432"
+      - "27017:27017"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - mongodata:/data/db
+    healthcheck:
+      test: >
+        mongosh --quiet --eval "
+        try { rs.status().ok }
+        catch(e) { rs.initiate({_id:'rs0', members:[{_id:0, host:'localhost:27017'}]}).ok }
+        "
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
 
 volumes:
-  pgdata:
+  mongodata:

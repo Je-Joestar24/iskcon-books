@@ -4,7 +4,7 @@ const stockSourceEnum = z.enum(["TEMPLE", "PERSONAL"]);
 const paymentTypeEnum = z.enum(["FREE", "PAID"]);
 
 export const distributionLineSchema = z.object({
-  bookId: z.string().uuid(),
+  bookId: z.string().min(1, "Book ID is required"),
   quantity: z.number().int().min(1, "Quantity must be at least 1"),
 });
 

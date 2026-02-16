@@ -24,22 +24,18 @@ jobs:
   test:
     runs-on: ubuntu-latest
     services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_USER: iskcon
-          POSTGRES_PASSWORD: iskcon_test
-          POSTGRES_DB: iskcon_books_test
+      mongo:
+        image: mongo:7
         ports:
-          - 5432:5432
+          - 27017:27017
         options: >-
-          --health-cmd pg_isready
+          --health-cmd "mongosh --eval 'db.runCommand({ ping: 1 })'"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
 
     env:
-      DATABASE_URL: postgresql://iskcon:iskcon_test@localhost:5432/iskcon_books_test?schema=public
+      MONGODB_URI: mongodb://localhost:27017/iskcon_books_test?directConnection=true
       JWT_SECRET: test-jwt-secret
       JWT_REFRESH_SECRET: test-jwt-refresh-secret
       NODE_ENV: test
@@ -52,8 +48,20 @@ jobs:
           cache: npm
 
       - run: npm ci
+
+      # Initialize single-node replica set for transaction support
+      - name: Init MongoDB Replica Set
+        run: |
+          mongosh --eval "rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'localhost:27017'}]})"
+          sleep 5
+
       - run: npm run db:migrate --workspace=@iskcon/api
+        env:
+          MONGODB_URI: mongodb://localhost:27017/iskcon_books_test?replicaSet=rs0
+
       - run: npm run test --workspace=@iskcon/api
+        env:
+          MONGODB_URI: mongodb://localhost:27017/iskcon_books_test?replicaSet=rs0
 
   build:
     runs-on: ubuntu-latest
