@@ -1,74 +1,136 @@
-import { query } from "../../config";
+import { getDb, toObjectId } from "../../config";
 import { AuditService } from "../audit/audit.service";
 
 export class LedgerService {
   /** Balance = SUM(amount). Positive = user owes temple. */
   static async getBalance(userId: string) {
-    const { rows } = await query(
-      "SELECT COALESCE(SUM(amount), 0)::numeric AS balance FROM ledger_entries WHERE user_id = $1",
-      [userId]
-    );
-    return { userId, balance: Number(rows[0].balance) };
+    const db = getDb();
+    const agg = await db
+      .collection("ledgerEntries")
+      .aggregate([
+        { $match: { userId: toObjectId(userId) } },
+        { $group: { _id: null, balance: { $sum: "$amount" } } },
+      ])
+      .toArray();
+
+    return { userId, balance: agg.length > 0 ? Number(agg[0].balance) : 0 };
   }
 
   static async getAllBalances() {
-    const { rows } = await query(
-      `SELECT le.user_id, u.name AS user_name, u.identifier AS user_identifier,
-              COALESCE(SUM(le.amount), 0)::numeric AS balance
-       FROM ledger_entries le
-       JOIN users u ON u.id = le.user_id
-       GROUP BY le.user_id, u.name, u.identifier`
-    );
+    const db = getDb();
+    const pipeline = [
+      {
+        $group: {
+          _id: "$userId",
+          balance: { $sum: "$amount" },
+        },
+      },
+      {
+        $lookup: {
+          from: "users",
+          localField: "_id",
+          foreignField: "_id",
+          as: "user",
+        },
+      },
+      { $unwind: "$user" },
+      {
+        $project: {
+          userId: "$_id",
+          userName: "$user.name",
+          userIdentifier: "$user.identifier",
+          balance: 1,
+        },
+      },
+    ];
+
+    const rows = await db.collection("ledgerEntries").aggregate(pipeline).toArray();
     return rows.map((r) => ({
-      userId: r.user_id, userName: r.user_name, userIdentifier: r.user_identifier, balance: Number(r.balance),
+      userId: r.userId.toString(),
+      userName: r.userName,
+      userIdentifier: r.userIdentifier,
+      balance: Number(r.balance),
     }));
   }
 
   static async getEntries(options: { userId?: string; page?: number; limit?: number }) {
+    const db = getDb();
     const page = options.page || 1;
     const limit = options.limit || 50;
-    const offset = (page - 1) * limit;
+    const skip = (page - 1) * limit;
 
-    const conditions: string[] = [];
-    const values: any[] = [];
-    let idx = 1;
+    const filter: Record<string, any> = {};
+    if (options.userId) filter.userId = toObjectId(options.userId);
 
-    if (options.userId) { conditions.push(`le.user_id = $${idx++}`); values.push(options.userId); }
-    const where = conditions.length > 0 ? "WHERE " + conditions.join(" AND ") : "";
+    const total = await db.collection("ledgerEntries").countDocuments(filter);
 
-    const countRes = await query(`SELECT COUNT(*) FROM ledger_entries le ${where}`, values);
-    const total = parseInt(countRes.rows[0].count, 10);
+    const pipeline = [
+      { $match: filter },
+      { $sort: { createdAt: -1 as const } },
+      { $skip: skip },
+      { $limit: limit },
+      {
+        $lookup: {
+          from: "users",
+          localField: "userId",
+          foreignField: "_id",
+          as: "user",
+        },
+      },
+      { $unwind: "$user" },
+    ];
 
-    const dataRes = await query(
-      `SELECT le.*, u.name AS user_name, u.identifier AS user_identifier
-       FROM ledger_entries le
-       JOIN users u ON u.id = le.user_id
-       ${where}
-       ORDER BY le.created_at DESC
-       LIMIT $${idx++} OFFSET $${idx++}`,
-      [...values, limit, offset]
-    );
+    const rows = await db.collection("ledgerEntries").aggregate(pipeline).toArray();
 
     return {
-      data: dataRes.rows.map((e) => ({ ...e, amount: Number(e.amount) })),
+      data: rows.map((e) => ({
+        id: e._id.toString(),
+        user_id: e.userId.toString(),
+        user_name: e.user.name,
+        user_identifier: e.user.identifier,
+        entry_type: e.entryType,
+        amount: Number(e.amount),
+        reference_type: e.referenceType,
+        reference_id: e.referenceId,
+        description: e.description,
+        created_at: e.createdAt,
+      })),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };
   }
 
   static async recordPayment(userId: string, amount: number, description: string, actorId: string) {
-    const { rows } = await query(
-      `INSERT INTO ledger_entries (user_id, entry_type, amount, reference_type, description)
-       VALUES ($1, 'PAYMENT', $2, 'payment', $3) RETURNING *`,
-      [userId, -Math.abs(amount), description]
-    );
+    const db = getDb();
+    const now = new Date();
+
+    const result = await db.collection("ledgerEntries").insertOne({
+      userId: toObjectId(userId),
+      entryType: "PAYMENT",
+      amount: -Math.abs(amount),
+      referenceType: "payment",
+      referenceId: null,
+      description,
+      createdAt: now,
+    });
+
+    const entryId = result.insertedId.toString();
+
     await AuditService.log({
       actorId,
       action: "LEDGER_PAYMENT_RECORDED",
       entityType: "LedgerEntry",
-      entityId: rows[0].id,
+      entityId: entryId,
       summary: `Payment of $${amount} recorded for user ${userId}`,
       meta: { userId, amount, description },
     });
-    return { ...rows[0], amount: Number(rows[0].amount) };
+
+    return {
+      id: entryId,
+      userId,
+      entryType: "PAYMENT",
+      amount: -Math.abs(amount),
+      description,
+      createdAt: now,
+    };
   }
 }

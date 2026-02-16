@@ -1,147 +1,217 @@
-import { query } from "../../config";
+import { getDb, toObjectId } from "../../config";
 import { NotFoundError } from "../../utils/errors";
 import { AuditService } from "../audit/audit.service";
 import type { CreateBookInput, UpdateBookInput } from "@iskcon/shared";
 
 export class BooksService {
   static async findMany(options: { page?: number; limit?: number; size?: string; search?: string; activeOnly?: boolean }) {
+    const db = getDb();
     const page = options.page || 1;
     const limit = options.limit || 100;
-    const offset = (page - 1) * limit;
+    const skip = (page - 1) * limit;
 
-    const conditions: string[] = [];
-    const values: any[] = [];
-    let idx = 1;
-
-    if (options.size) { conditions.push(`b.size = $${idx++}`); values.push(options.size); }
-    if (options.activeOnly !== false) { conditions.push(`b.is_active = TRUE`); }
+    const filter: Record<string, any> = {};
+    if (options.size) filter.size = options.size;
+    if (options.activeOnly !== false) filter.isActive = true;
     if (options.search) {
-      conditions.push(`(b.title ILIKE $${idx} OR b.author ILIKE $${idx})`);
-      values.push(`%${options.search}%`);
-      idx++;
+      filter.$or = [
+        { title: { $regex: options.search, $options: "i" } },
+        { author: { $regex: options.search, $options: "i" } },
+      ];
     }
 
-    const where = conditions.length > 0 ? "WHERE " + conditions.join(" AND ") : "";
+    const total = await db.collection("books").countDocuments(filter);
 
-    const countRes = await query(`SELECT COUNT(*) FROM books b ${where}`, values);
-    const total = parseInt(countRes.rows[0].count, 10);
+    const pipeline = [
+      { $match: filter },
+      { $sort: { sortOrder: 1 as const } },
+      { $skip: skip },
+      { $limit: limit },
+      {
+        $lookup: {
+          from: "priceRules",
+          let: { bookId: "$_id" },
+          pipeline: [
+            { $match: { $expr: { $eq: ["$bookId", "$$bookId"] }, isActive: true } },
+            { $sort: { createdAt: -1 as const } },
+            { $limit: 1 },
+          ],
+          as: "activePrice",
+        },
+      },
+      { $unwind: { path: "$activePrice", preserveNullAndEmptyArrays: true } },
+    ];
 
-    const dataRes = await query(
-      `SELECT b.*,
-              (SELECT pr.price FROM price_rules pr
-               WHERE pr.book_id = b.id AND pr.is_active = TRUE
-               ORDER BY pr.created_at DESC LIMIT 1) AS current_price
-       FROM books b
-       ${where}
-       ORDER BY b.sort_order ASC
-       LIMIT $${idx++} OFFSET $${idx++}`,
-      [...values, limit, offset]
-    );
+    const rows = await db.collection("books").aggregate(pipeline).toArray();
 
     return {
-      data: dataRes.rows.map((b) => ({
-        id: b.id, title: b.title, author: b.author, size: b.size, sku: b.sku,
-        isActive: b.is_active, sortOrder: b.sort_order,
-        currentPrice: b.current_price ? Number(b.current_price) : null,
+      data: rows.map((b) => ({
+        id: b._id.toString(),
+        title: b.title,
+        author: b.author || null,
+        size: b.size,
+        sku: b.sku || null,
+        isActive: b.isActive,
+        sortOrder: b.sortOrder,
+        currentPrice: b.activePrice ? Number(b.activePrice.price) : null,
       })),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };
   }
 
   static async findById(id: string) {
-    const { rows } = await query("SELECT * FROM books WHERE id = $1", [id]);
-    if (rows.length === 0) throw new NotFoundError("Book");
-    const b = rows[0];
+    const db = getDb();
+    const book = await db.collection("books").findOne({ _id: toObjectId(id) });
+    if (!book) throw new NotFoundError("Book");
 
-    const { rows: prices } = await query(
-      "SELECT * FROM price_rules WHERE book_id = $1 ORDER BY created_at DESC LIMIT 5", [id]
-    );
-    const activePrice = prices.find((p) => p.is_active);
+    const prices = await db
+      .collection("priceRules")
+      .find({ bookId: toObjectId(id) })
+      .sort({ createdAt: -1 })
+      .limit(5)
+      .toArray();
+
+    const activePrice = prices.find((p) => p.isActive);
 
     return {
-      id: b.id, title: b.title, author: b.author, size: b.size, sku: b.sku,
-      isActive: b.is_active, sortOrder: b.sort_order,
+      id: book._id.toString(),
+      title: book.title,
+      author: book.author || null,
+      size: book.size,
+      sku: book.sku || null,
+      isActive: book.isActive,
+      sortOrder: book.sortOrder,
       currentPrice: activePrice ? Number(activePrice.price) : null,
-      priceRules: prices,
+      priceRules: prices.map((p) => ({
+        id: p._id.toString(),
+        bookId: p.bookId.toString(),
+        price: Number(p.price),
+        isActive: p.isActive,
+        validFrom: p.validFrom,
+        validUntil: p.validUntil,
+        createdAt: p.createdAt,
+      })),
     };
   }
 
   static async create(input: CreateBookInput, actorId: string) {
-    const { rows } = await query(
-      `INSERT INTO books (title, author, size, sku, sort_order)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING *`,
-      [input.title, input.author || null, input.size, input.sku || null, input.sortOrder || 0]
-    );
-    const book = rows[0];
+    const db = getDb();
+    const now = new Date();
+
+    const result = await db.collection("books").insertOne({
+      title: input.title,
+      author: input.author || null,
+      size: input.size,
+      sku: input.sku || null,
+      isActive: true,
+      sortOrder: input.sortOrder || 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const bookId = result.insertedId.toString();
 
     await AuditService.log({
       actorId,
       action: "BOOK_CREATED",
       entityType: "Book",
-      entityId: book.id,
-      summary: `Book created: ${book.title} (${book.size})`,
-      meta: { title: book.title, size: book.size, sku: book.sku },
+      entityId: bookId,
+      summary: `Book created: ${input.title} (${input.size})`,
+      meta: { title: input.title, size: input.size, sku: input.sku },
     });
 
-    return book;
+    return {
+      id: bookId,
+      title: input.title,
+      author: input.author || null,
+      size: input.size,
+      sku: input.sku || null,
+      isActive: true,
+      sortOrder: input.sortOrder || 0,
+      createdAt: now,
+      updatedAt: now,
+    };
   }
 
   static async update(id: string, input: UpdateBookInput, actorId: string) {
-    const { rows: existing } = await query("SELECT * FROM books WHERE id = $1", [id]);
-    if (existing.length === 0) throw new NotFoundError("Book");
+    const db = getDb();
+    const existing = await db.collection("books").findOne({ _id: toObjectId(id) });
+    if (!existing) throw new NotFoundError("Book");
 
-    const sets: string[] = [];
-    const vals: any[] = [];
-    let idx = 1;
+    const updates: Record<string, any> = { updatedAt: new Date() };
+    if (input.title !== undefined) updates.title = input.title;
+    if (input.author !== undefined) updates.author = input.author;
+    if (input.size !== undefined) updates.size = input.size;
+    if (input.sku !== undefined) updates.sku = input.sku;
+    if (input.sortOrder !== undefined) updates.sortOrder = input.sortOrder;
+    if (input.isActive !== undefined) updates.isActive = input.isActive;
 
-    if (input.title !== undefined) { sets.push(`title = $${idx++}`); vals.push(input.title); }
-    if (input.author !== undefined) { sets.push(`author = $${idx++}`); vals.push(input.author); }
-    if (input.size !== undefined) { sets.push(`size = $${idx++}`); vals.push(input.size); }
-    if (input.sku !== undefined) { sets.push(`sku = $${idx++}`); vals.push(input.sku); }
-    if (input.sortOrder !== undefined) { sets.push(`sort_order = $${idx++}`); vals.push(input.sortOrder); }
-    if (input.isActive !== undefined) { sets.push(`is_active = $${idx++}`); vals.push(input.isActive); }
-    sets.push(`updated_at = NOW()`);
-
-    const { rows } = await query(
-      `UPDATE books SET ${sets.join(", ")} WHERE id = $${idx} RETURNING *`,
-      [...vals, id]
+    await db.collection("books").updateOne(
+      { _id: toObjectId(id) },
+      { $set: updates }
     );
+
+    const updated = await db.collection("books").findOne({ _id: toObjectId(id) });
 
     await AuditService.log({
       actorId,
       action: "BOOK_UPDATED",
       entityType: "Book",
       entityId: id,
-      summary: `Book updated: ${rows[0].title}`,
+      summary: `Book updated: ${updated!.title}`,
       meta: { changes: input },
     });
 
-    return rows[0];
+    return {
+      id: updated!._id.toString(),
+      title: updated!.title,
+      author: updated!.author || null,
+      size: updated!.size,
+      sku: updated!.sku || null,
+      isActive: updated!.isActive,
+      sortOrder: updated!.sortOrder,
+      createdAt: updated!.createdAt,
+      updatedAt: updated!.updatedAt,
+    };
   }
 
   static async setPrice(bookId: string, price: number, actorId: string) {
-    const { rows: existing } = await query("SELECT * FROM books WHERE id = $1", [bookId]);
-    if (existing.length === 0) throw new NotFoundError("Book");
+    const db = getDb();
+    const existing = await db.collection("books").findOne({ _id: toObjectId(bookId) });
+    if (!existing) throw new NotFoundError("Book");
 
-    await query("UPDATE price_rules SET is_active = FALSE WHERE book_id = $1 AND is_active = TRUE", [bookId]);
-
-    const { rows } = await query(
-      `INSERT INTO price_rules (book_id, price, is_active)
-       VALUES ($1, $2, TRUE)
-       RETURNING *`,
-      [bookId, price]
+    await db.collection("priceRules").updateMany(
+      { bookId: toObjectId(bookId), isActive: true },
+      { $set: { isActive: false } }
     );
+
+    const result = await db.collection("priceRules").insertOne({
+      bookId: toObjectId(bookId),
+      price,
+      isActive: true,
+      validFrom: new Date(),
+      validUntil: null,
+      createdAt: new Date(),
+    });
+
+    const ruleId = result.insertedId.toString();
 
     await AuditService.log({
       actorId,
       action: "PRICE_CHANGED",
       entityType: "PriceRule",
-      entityId: rows[0].id,
-      summary: `Price set to $${price} for ${existing[0].title}`,
+      entityId: ruleId,
+      summary: `Price set to $${price} for ${existing.title}`,
       meta: { bookId, price },
     });
 
-    return rows[0];
+    return {
+      id: ruleId,
+      bookId,
+      price,
+      isActive: true,
+      validFrom: new Date(),
+      createdAt: new Date(),
+    };
   }
 }

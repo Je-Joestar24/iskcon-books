@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
-import { env, query } from "../config";
+import { env, getDb, toObjectId } from "../config";
 import { UnauthorizedError, ForbiddenError } from "../utils/errors";
 
 export interface JwtPayload {
@@ -32,13 +32,20 @@ export function authenticate(req: Request, _res: Response, next: NextFunction): 
     const token = authHeader.split(" ")[1];
     const decoded = jwt.verify(token, env.JWT_SECRET) as JwtPayload;
 
-    query("SELECT id, identifier, name, role, status FROM users WHERE id = $1", [decoded.userId])
-      .then(({ rows }) => {
-        if (rows.length === 0) return next(new UnauthorizedError("User not found"));
-        const user = rows[0];
+    const db = getDb();
+    db.collection("users")
+      .findOne({ _id: toObjectId(decoded.userId) })
+      .then((user) => {
+        if (!user) return next(new UnauthorizedError("User not found"));
         if (user.status === "PENDING") return next(new ForbiddenError("Account is pending approval"));
         if (user.status === "SUSPENDED") return next(new ForbiddenError("Account is suspended"));
-        req.user = user;
+        req.user = {
+          id: user._id.toString(),
+          identifier: user.identifier,
+          name: user.name,
+          role: user.role,
+          status: user.status,
+        };
         next();
       })
       .catch(next);

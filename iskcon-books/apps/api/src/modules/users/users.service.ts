@@ -1,69 +1,77 @@
-import { query } from "../../config";
+import { getDb, toObjectId } from "../../config";
 import { NotFoundError, ForbiddenError } from "../../utils/errors";
 import { AuditService } from "../audit/audit.service";
 
 export class UsersService {
   static async findMany(options: { page?: number; limit?: number; role?: string; status?: string; search?: string }) {
+    const db = getDb();
     const page = options.page || 1;
     const limit = options.limit || 50;
-    const offset = (page - 1) * limit;
+    const skip = (page - 1) * limit;
 
-    const conditions: string[] = [];
-    const values: any[] = [];
-    let idx = 1;
-
-    if (options.role) { conditions.push(`role = $${idx++}`); values.push(options.role); }
-    if (options.status) { conditions.push(`status = $${idx++}`); values.push(options.status); }
+    const filter: Record<string, any> = {};
+    if (options.role) filter.role = options.role;
+    if (options.status) filter.status = options.status;
     if (options.search) {
-      conditions.push(`(name ILIKE $${idx} OR identifier ILIKE $${idx})`);
-      values.push(`%${options.search}%`);
-      idx++;
+      filter.$or = [
+        { name: { $regex: options.search, $options: "i" } },
+        { identifier: { $regex: options.search, $options: "i" } },
+      ];
     }
 
-    const where = conditions.length > 0 ? "WHERE " + conditions.join(" AND ") : "";
-
-    const countRes = await query(`SELECT COUNT(*) FROM users ${where}`, values);
-    const total = parseInt(countRes.rows[0].count, 10);
-
-    const dataRes = await query(
-      `SELECT id, identifier, name, role, status, created_at
-       FROM users ${where}
-       ORDER BY created_at DESC
-       LIMIT $${idx++} OFFSET $${idx++}`,
-      [...values, limit, offset]
-    );
+    const total = await db.collection("users").countDocuments(filter);
+    const rows = await db
+      .collection("users")
+      .find(filter, { projection: { passwordHash: 0 } })
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .toArray();
 
     return {
-      data: dataRes.rows.map((u) => ({
-        id: u.id, identifier: u.identifier, name: u.name, role: u.role, status: u.status, createdAt: u.created_at,
+      data: rows.map((u) => ({
+        id: u._id.toString(),
+        identifier: u.identifier,
+        name: u.name,
+        role: u.role,
+        status: u.status,
+        createdAt: u.createdAt,
       })),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };
   }
 
   static async findById(id: string) {
-    const { rows } = await query(
-      "SELECT id, identifier, name, role, status, created_at FROM users WHERE id = $1", [id]
+    const db = getDb();
+    const user = await db.collection("users").findOne(
+      { _id: toObjectId(id) },
+      { projection: { passwordHash: 0 } }
     );
-    if (rows.length === 0) throw new NotFoundError("User");
-    const u = rows[0];
-    return { id: u.id, identifier: u.identifier, name: u.name, role: u.role, status: u.status, createdAt: u.created_at };
+    if (!user) throw new NotFoundError("User");
+
+    return {
+      id: user._id.toString(),
+      identifier: user.identifier,
+      name: user.name,
+      role: user.role,
+      status: user.status,
+      createdAt: user.createdAt,
+    };
   }
 
   static async updateRole(userId: string, newRole: string, actorId: string, actorRole: string) {
-    const { rows } = await query("SELECT * FROM users WHERE id = $1", [userId]);
-    if (rows.length === 0) throw new NotFoundError("User");
-    const user = rows[0];
+    const db = getDb();
+    const user = await db.collection("users").findOne({ _id: toObjectId(userId) });
+    if (!user) throw new NotFoundError("User");
 
     if (newRole === "SUPER_ADMIN" && actorRole !== "SUPER_ADMIN") {
       throw new ForbiddenError("Only SUPER_ADMIN can assign SUPER_ADMIN role");
     }
 
     const oldRole = user.role;
-    const { rows: updated } = await query(
-      `UPDATE users SET role = $1, updated_at = NOW() WHERE id = $2
-       RETURNING id, identifier, name, role, status`,
-      [newRole, userId]
+    await db.collection("users").updateOne(
+      { _id: toObjectId(userId) },
+      { $set: { role: newRole, updatedAt: new Date() } }
     );
 
     await AuditService.log({
@@ -75,19 +83,24 @@ export class UsersService {
       meta: { oldRole, newRole },
     });
 
-    return updated[0];
+    return {
+      id: userId,
+      identifier: user.identifier,
+      name: user.name,
+      role: newRole,
+      status: user.status,
+    };
   }
 
   static async updateStatus(userId: string, newStatus: string, actorId: string) {
-    const { rows } = await query("SELECT * FROM users WHERE id = $1", [userId]);
-    if (rows.length === 0) throw new NotFoundError("User");
-    const user = rows[0];
+    const db = getDb();
+    const user = await db.collection("users").findOne({ _id: toObjectId(userId) });
+    if (!user) throw new NotFoundError("User");
 
     const oldStatus = user.status;
-    const { rows: updated } = await query(
-      `UPDATE users SET status = $1, updated_at = NOW() WHERE id = $2
-       RETURNING id, identifier, name, role, status`,
-      [newStatus, userId]
+    await db.collection("users").updateOne(
+      { _id: toObjectId(userId) },
+      { $set: { status: newStatus, updatedAt: new Date() } }
     );
 
     await AuditService.log({
@@ -99,6 +112,12 @@ export class UsersService {
       meta: { oldStatus, newStatus },
     });
 
-    return updated[0];
+    return {
+      id: userId,
+      identifier: user.identifier,
+      name: user.name,
+      role: user.role,
+      status: newStatus,
+    };
   }
 }

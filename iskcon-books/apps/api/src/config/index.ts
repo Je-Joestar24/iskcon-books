@@ -1,2 +1,10 @@
 export { env } from "./env";
-export { pool, query, getClient, withTransaction, connectDatabase, disconnectDatabase } from "./database";
+export {
+  getDb,
+  getClient,
+  withTransaction,
+  connectDatabase,
+  disconnectDatabase,
+  toObjectId,
+  ObjectId,
+} from "./database";

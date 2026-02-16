@@ -1,4 +1,5 @@
-import { query, withTransaction } from "../../config";
+import { ObjectId } from "mongodb";
+import { getDb, toObjectId, withTransaction } from "../../config";
 import { NotFoundError, ConflictError } from "../../utils/errors";
 import { AuditService } from "../audit/audit.service";
 
@@ -8,101 +9,153 @@ export class PurchasesService {
     actorId: string
   ) {
     const totalAmount = data.lines.reduce((s, l) => s + (l.unitCost || 0) * l.quantity, 0);
+    const now = new Date();
 
-    return withTransaction(async (client) => {
-      const { rows: poRows } = await client.query(
-        `INSERT INTO purchase_orders (supplier, notes, total_amount, status)
-         VALUES ($1, $2, $3, 'DRAFT') RETURNING *`,
-        [data.supplier || null, data.notes || null, totalAmount]
-      );
-      const po = poRows[0];
+    const lines = data.lines.map((l) => ({
+      _id: new ObjectId(),
+      bookId: toObjectId(l.bookId),
+      quantity: l.quantity,
+      unitCost: l.unitCost || null,
+    }));
 
-      const lines = [];
-      for (const l of data.lines) {
-        const { rows } = await client.query(
-          `INSERT INTO purchase_order_lines (purchase_order_id, book_id, quantity, unit_cost)
-           VALUES ($1, $2, $3, $4) RETURNING *`,
-          [po.id, l.bookId, l.quantity, l.unitCost || null]
-        );
-        lines.push(rows[0]);
-      }
-
-      await AuditService.log({
-        actorId,
-        action: "PURCHASE_ORDER_CREATED",
-        entityType: "PurchaseOrder",
-        entityId: po.id,
-        summary: `Purchase order created: ${data.lines.length} line items`,
-        meta: { supplier: data.supplier, totalAmount },
-      }, client);
-
-      return { ...po, lines };
+    const db = getDb();
+    const result = await db.collection("purchaseOrders").insertOne({
+      supplier: data.supplier || null,
+      status: "DRAFT",
+      totalAmount,
+      orderedAt: null,
+      receivedAt: null,
+      notes: data.notes || null,
+      lines,
+      createdAt: now,
+      updatedAt: now,
     });
+
+    const poId = result.insertedId.toString();
+
+    await AuditService.log({
+      actorId,
+      action: "PURCHASE_ORDER_CREATED",
+      entityType: "PurchaseOrder",
+      entityId: poId,
+      summary: `Purchase order created: ${data.lines.length} line items`,
+      meta: { supplier: data.supplier, totalAmount },
+    });
+
+    return {
+      id: poId,
+      supplier: data.supplier || null,
+      status: "DRAFT",
+      totalAmount,
+      notes: data.notes || null,
+      lines: lines.map((l) => ({
+        id: l._id.toString(),
+        bookId: l.bookId.toString(),
+        quantity: l.quantity,
+        unitCost: l.unitCost,
+      })),
+      createdAt: now,
+    };
   }
 
   static async receive(poId: string, actorId: string) {
-    return withTransaction(async (client) => {
-      const { rows } = await client.query("SELECT * FROM purchase_orders WHERE id = $1", [poId]);
-      if (rows.length === 0) throw new NotFoundError("Purchase order");
-      const po = rows[0];
-
+    return withTransaction(async (session) => {
+      const db = getDb();
+      const po = await db.collection("purchaseOrders").findOne(
+        { _id: toObjectId(poId) },
+        { session }
+      );
+      if (!po) throw new NotFoundError("Purchase order");
       if (po.status === "RECEIVED") throw new ConflictError("Purchase order already received");
       if (po.status === "CANCELLED") throw new ConflictError("Purchase order is cancelled");
 
-      await client.query(
-        "UPDATE purchase_orders SET status = 'RECEIVED', received_at = NOW(), updated_at = NOW() WHERE id = $1",
-        [poId]
+      // Update status
+      await db.collection("purchaseOrders").updateOne(
+        { _id: toObjectId(poId) },
+        { $set: { status: "RECEIVED", receivedAt: new Date(), updatedAt: new Date() } },
+        { session }
       );
 
-      const { rows: lines } = await client.query(
-        "SELECT * FROM purchase_order_lines WHERE purchase_order_id = $1", [poId]
-      );
+      // Create stock movements for each line
+      const stockDocs = po.lines.map((line: any) => ({
+        bookId: line.bookId,
+        movementType: "PURCHASE_IN",
+        quantity: line.quantity,
+        referenceType: "purchase_order",
+        referenceId: poId,
+        performedById: toObjectId(actorId),
+        notes: `Received from PO ${poId}`,
+        createdAt: new Date(),
+      }));
 
-      for (const line of lines) {
-        await client.query(
-          `INSERT INTO stock_movements (book_id, movement_type, quantity, reference_type, reference_id, performed_by_id, notes)
-           VALUES ($1, 'PURCHASE_IN', $2, 'purchase_order', $3, $4, $5)`,
-          [line.book_id, line.quantity, poId, actorId, `Received from PO ${poId}`]
-        );
+      if (stockDocs.length > 0) {
+        await db.collection("stockMovements").insertMany(stockDocs, { session });
       }
 
-      await AuditService.log({
-        actorId,
-        action: "PURCHASE_ORDER_RECEIVED",
-        entityType: "PurchaseOrder",
-        entityId: poId,
-        summary: `Purchase order received: ${lines.length} line items`,
-      }, client);
+      await AuditService.log(
+        {
+          actorId,
+          action: "PURCHASE_ORDER_RECEIVED",
+          entityType: "PurchaseOrder",
+          entityId: poId,
+          summary: `Purchase order received: ${po.lines.length} line items`,
+        },
+        session
+      );
 
-      return { ...po, lines };
+      return {
+        id: poId,
+        ...po,
+        _id: undefined,
+        status: "RECEIVED",
+        lines: po.lines.map((l: any) => ({
+          id: l._id.toString(),
+          bookId: l.bookId.toString(),
+          quantity: l.quantity,
+          unitCost: l.unitCost,
+        })),
+      };
     });
   }
 
   static async findMany(options: { status?: string; page?: number; limit?: number }) {
+    const db = getDb();
     const page = options.page || 1;
     const limit = options.limit || 50;
-    const offset = (page - 1) * limit;
+    const skip = (page - 1) * limit;
 
-    const conditions: string[] = [];
-    const values: any[] = [];
-    let idx = 1;
-    if (options.status) { conditions.push(`po.status = $${idx++}`); values.push(options.status); }
-    const where = conditions.length > 0 ? "WHERE " + conditions.join(" AND ") : "";
+    const filter: Record<string, any> = {};
+    if (options.status) filter.status = options.status;
 
-    const countRes = await query(`SELECT COUNT(*) FROM purchase_orders po ${where}`, values);
-    const total = parseInt(countRes.rows[0].count, 10);
+    const total = await db.collection("purchaseOrders").countDocuments(filter);
 
-    const dataRes = await query(
-      `SELECT po.*,
-              (SELECT json_agg(json_build_object('id', pol.id, 'book_id', pol.book_id, 'quantity', pol.quantity, 'unit_cost', pol.unit_cost))
-               FROM purchase_order_lines pol WHERE pol.purchase_order_id = po.id) AS lines
-       FROM purchase_orders po ${where}
-       ORDER BY po.created_at DESC LIMIT $${idx++} OFFSET $${idx++}`,
-      [...values, limit, offset]
-    );
+    const rows = await db
+      .collection("purchaseOrders")
+      .find(filter)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .toArray();
 
     return {
-      data: dataRes.rows,
+      data: rows.map((po) => ({
+        id: po._id.toString(),
+        supplier: po.supplier,
+        status: po.status,
+        totalAmount: po.totalAmount ? Number(po.totalAmount) : null,
+        total_amount: po.totalAmount ? Number(po.totalAmount) : null,
+        orderedAt: po.orderedAt,
+        receivedAt: po.receivedAt,
+        notes: po.notes,
+        createdAt: po.createdAt,
+        updatedAt: po.updatedAt,
+        lines: (po.lines || []).map((l: any) => ({
+          id: l._id.toString(),
+          book_id: l.bookId.toString(),
+          quantity: l.quantity,
+          unit_cost: l.unitCost,
+        })),
+      })),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };
   }

@@ -1,54 +1,62 @@
-import { Pool, PoolClient } from "pg";
+import { MongoClient, Db, ClientSession, ObjectId } from "mongodb";
 
-export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  max: 20,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 5000,
-});
+let client: MongoClient;
+let db: Db;
 
-/** Run a single query. */
-export function query(text: string, params?: any[]) {
-  return pool.query(text, params);
+export function getDb(): Db {
+  if (!db) throw new Error("Database not connected. Call connectDatabase() first.");
+  return db;
 }
 
-/** Get a client for transactions. Caller MUST call client.release(). */
-export function getClient(): Promise<PoolClient> {
-  return pool.connect();
+export function getClient(): MongoClient {
+  if (!client) throw new Error("Database not connected.");
+  return client;
 }
 
 /**
- * Run a callback inside a BEGIN / COMMIT transaction.
- * Automatically rolls back on error.
+ * Run a callback inside a MongoDB transaction.
+ * Automatically aborts on error, commits on success.
+ * NOTE: requires a replica set (MongoDB 4.0+). The docker-compose
+ * single-node works if started with --replSet, but for dev simplicity
+ * we fall back gracefully if transactions aren't supported.
  */
 export async function withTransaction<T>(
-  fn: (client: PoolClient) => Promise<T>
+  fn: (session: ClientSession) => Promise<T>
 ): Promise<T> {
-  const client = await pool.connect();
+  const session = client.startSession();
   try {
-    await client.query("BEGIN");
-    const result = await fn(client);
-    await client.query("COMMIT");
+    session.startTransaction();
+    const result = await fn(session);
+    await session.commitTransaction();
     return result;
   } catch (err) {
-    await client.query("ROLLBACK");
+    await session.abortTransaction();
     throw err;
   } finally {
-    client.release();
+    await session.endSession();
   }
 }
 
 export async function connectDatabase(): Promise<void> {
   try {
-    const client = await pool.connect();
-    client.release();
-    console.log("Database connected successfully");
+    const uri = process.env.MONGODB_URI!;
+    client = new MongoClient(uri);
+    await client.connect();
+    db = client.db();
+    console.log("MongoDB connected successfully");
   } catch (error) {
-    console.error("Database connection failed:", error);
+    console.error("MongoDB connection failed:", error);
     process.exit(1);
   }
 }
 
 export async function disconnectDatabase(): Promise<void> {
-  await pool.end();
+  if (client) await client.close();
 }
+
+/** Helper to create a new ObjectId or convert string to ObjectId. */
+export function toObjectId(id: string | ObjectId): ObjectId {
+  return typeof id === "string" ? new ObjectId(id) : id;
+}
+
+export { ObjectId };

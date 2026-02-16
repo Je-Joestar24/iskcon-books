@@ -1,6 +1,6 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { query, env } from "../../config";
+import { getDb, toObjectId, env } from "../../config";
 import { UnauthorizedError, ConflictError, ForbiddenError } from "../../utils/errors";
 import { AuditService } from "../audit/audit.service";
 import type { LoginInput, RegisterInput } from "@iskcon/shared";
@@ -9,49 +9,50 @@ const BCRYPT_ROUNDS = 12;
 
 export class AuthService {
   static async register(input: RegisterInput) {
-    const { rows: existing } = await query(
-      "SELECT id FROM users WHERE identifier = $1",
-      [input.identifier]
-    );
-    if (existing.length > 0) throw new ConflictError("Identifier already taken");
+    const db = getDb();
+    const usersCol = db.collection("users");
+
+    const existing = await usersCol.findOne({ identifier: input.identifier });
+    if (existing) throw new ConflictError("Identifier already taken");
 
     const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
 
-    const { rows } = await query(
-      `INSERT INTO users (identifier, password_hash, name, role, status)
-       VALUES ($1, $2, $3, 'VOLUNTEER', 'PENDING')
-       RETURNING id, identifier, name, role, status, created_at`,
-      [input.identifier, passwordHash, input.name]
-    );
-    const user = rows[0];
+    const result = await usersCol.insertOne({
+      identifier: input.identifier,
+      passwordHash,
+      name: input.name,
+      role: "VOLUNTEER",
+      status: "PENDING",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    const userId = result.insertedId.toString();
 
     await AuditService.log({
-      actorId: user.id,
+      actorId: userId,
       action: "USER_REGISTERED",
       entityType: "User",
-      entityId: user.id,
-      summary: `New user registered: ${user.name} (${user.identifier})`,
+      entityId: userId,
+      summary: `New user registered: ${input.name} (${input.identifier})`,
     });
 
     return {
-      id: user.id,
-      identifier: user.identifier,
-      name: user.name,
-      role: user.role,
-      status: user.status,
-      createdAt: user.created_at,
+      id: userId,
+      identifier: input.identifier,
+      name: input.name,
+      role: "VOLUNTEER",
+      status: "PENDING",
+      createdAt: new Date(),
     };
   }
 
   static async login(input: LoginInput) {
-    const { rows } = await query(
-      "SELECT * FROM users WHERE identifier = $1",
-      [input.identifier]
-    );
-    if (rows.length === 0) throw new UnauthorizedError("Invalid credentials");
+    const db = getDb();
+    const user = await db.collection("users").findOne({ identifier: input.identifier });
+    if (!user) throw new UnauthorizedError("Invalid credentials");
 
-    const user = rows[0];
-    const valid = await bcrypt.compare(input.password, user.password_hash);
+    const valid = await bcrypt.compare(input.password, user.passwordHash);
     if (!valid) throw new UnauthorizedError("Invalid credentials");
 
     if (user.status === "PENDING") {
@@ -62,12 +63,12 @@ export class AuthService {
     }
 
     const accessToken = jwt.sign(
-      { userId: user.id, role: user.role },
+      { userId: user._id.toString(), role: user.role },
       env.JWT_SECRET,
       { expiresIn: env.JWT_EXPIRES_IN }
     );
     const refreshToken = jwt.sign(
-      { userId: user.id, type: "refresh" },
+      { userId: user._id.toString(), type: "refresh" },
       env.JWT_REFRESH_SECRET,
       { expiresIn: env.JWT_REFRESH_EXPIRES_IN }
     );
@@ -75,7 +76,13 @@ export class AuthService {
     return {
       accessToken,
       refreshToken,
-      user: { id: user.id, identifier: user.identifier, name: user.name, role: user.role, status: user.status },
+      user: {
+        id: user._id.toString(),
+        identifier: user.identifier,
+        name: user.name,
+        role: user.role,
+        status: user.status,
+      },
     };
   }
 
@@ -84,19 +91,19 @@ export class AuthService {
       const decoded = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET) as { userId: string; type: string };
       if (decoded.type !== "refresh") throw new UnauthorizedError("Invalid refresh token");
 
-      const { rows } = await query("SELECT * FROM users WHERE id = $1", [decoded.userId]);
-      if (rows.length === 0 || rows[0].status !== "ACTIVE") {
+      const db = getDb();
+      const user = await db.collection("users").findOne({ _id: toObjectId(decoded.userId) });
+      if (!user || user.status !== "ACTIVE") {
         throw new UnauthorizedError("User not found or inactive");
       }
 
-      const user = rows[0];
       const accessToken = jwt.sign(
-        { userId: user.id, role: user.role },
+        { userId: user._id.toString(), role: user.role },
         env.JWT_SECRET,
         { expiresIn: env.JWT_EXPIRES_IN }
       );
       const newRefreshToken = jwt.sign(
-        { userId: user.id, type: "refresh" },
+        { userId: user._id.toString(), type: "refresh" },
         env.JWT_REFRESH_SECRET,
         { expiresIn: env.JWT_REFRESH_EXPIRES_IN }
       );
@@ -104,7 +111,13 @@ export class AuthService {
       return {
         accessToken,
         refreshToken: newRefreshToken,
-        user: { id: user.id, identifier: user.identifier, name: user.name, role: user.role, status: user.status },
+        user: {
+          id: user._id.toString(),
+          identifier: user.identifier,
+          name: user.name,
+          role: user.role,
+          status: user.status,
+        },
       };
     } catch (error) {
       if (error instanceof jwt.JsonWebTokenError || error instanceof jwt.TokenExpiredError) {
@@ -115,12 +128,17 @@ export class AuthService {
   }
 
   static async getProfile(userId: string) {
-    const { rows } = await query(
-      "SELECT id, identifier, name, role, status, created_at FROM users WHERE id = $1",
-      [userId]
-    );
-    if (rows.length === 0) throw new UnauthorizedError("User not found");
-    const u = rows[0];
-    return { id: u.id, identifier: u.identifier, name: u.name, role: u.role, status: u.status, createdAt: u.created_at };
+    const db = getDb();
+    const user = await db.collection("users").findOne({ _id: toObjectId(userId) });
+    if (!user) throw new UnauthorizedError("User not found");
+
+    return {
+      id: user._id.toString(),
+      identifier: user.identifier,
+      name: user.name,
+      role: user.role,
+      status: user.status,
+      createdAt: user.createdAt,
+    };
   }
 }

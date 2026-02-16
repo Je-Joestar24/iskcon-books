@@ -1,6 +1,11 @@
-import { query } from "../../config";
+import { getDb, toObjectId } from "../../config";
 
-interface TotalsBySize { SMALL: number; MEDIUM: number; LARGE: number; total: number }
+interface TotalsBySize {
+  SMALL: number;
+  MEDIUM: number;
+  LARGE: number;
+  total: number;
+}
 interface PeriodReport {
   period: string;
   bySize: TotalsBySize;
@@ -11,27 +16,36 @@ interface PeriodReport {
 export class ReportsService {
   /** Distribution totals. Only APPROVED distributions count. */
   static async getDistributionTotals(options: {
-    startDate: Date; endDate: Date; volunteerId?: string;
+    startDate: Date;
+    endDate: Date;
+    volunteerId?: string;
   }): Promise<PeriodReport> {
-    const conditions = ["db.status = 'APPROVED'", "db.created_at >= $1", "db.created_at <= $2"];
-    const values: any[] = [options.startDate, options.endDate];
-    let idx = 3;
+    const db = getDb();
 
+    const matchFilter: Record<string, any> = {
+      status: "APPROVED",
+      createdAt: { $gte: options.startDate, $lte: options.endDate },
+    };
     if (options.volunteerId) {
-      conditions.push(`db.volunteer_id = $${idx++}`);
-      values.push(options.volunteerId);
+      matchFilter.volunteerId = toObjectId(options.volunteerId);
     }
-    const where = "WHERE " + conditions.join(" AND ");
 
-    const { rows } = await query(
-      `SELECT bk.size, db.stock_source, db.payment_type, SUM(dl.quantity)::int AS qty
-       FROM distribution_batches db
-       JOIN distribution_lines dl ON dl.batch_id = db.id
-       JOIN books bk ON bk.id = dl.book_id
-       ${where}
-       GROUP BY bk.size, db.stock_source, db.payment_type`,
-      values
-    );
+    const pipeline = [
+      { $match: matchFilter },
+      { $unwind: "$lines" },
+      {
+        $group: {
+          _id: {
+            bookSize: "$lines.bookSize",
+            stockSource: "$stockSource",
+            paymentType: "$paymentType",
+          },
+          qty: { $sum: "$lines.quantity" },
+        },
+      },
+    ];
+
+    const rows = await db.collection("distributionBatches").aggregate(pipeline).toArray();
 
     const bySize: TotalsBySize = { SMALL: 0, MEDIUM: 0, LARGE: 0, total: 0 };
     const bySource = { TEMPLE: 0, PERSONAL: 0 };
@@ -39,45 +53,78 @@ export class ReportsService {
 
     for (const r of rows) {
       const qty = r.qty;
-      bySize[r.size as keyof TotalsBySize] += qty;
+      const size = r._id.bookSize as keyof TotalsBySize;
+      if (size in bySize) bySize[size] += qty;
       bySize.total += qty;
-      bySource[r.stock_source as "TEMPLE" | "PERSONAL"] += qty;
-      byPayment[r.payment_type as "FREE" | "PAID"] += qty;
+      bySource[r._id.stockSource as "TEMPLE" | "PERSONAL"] += qty;
+      byPayment[r._id.paymentType as "FREE" | "PAID"] += qty;
     }
 
     return {
       period: `${options.startDate.toISOString().split("T")[0]} to ${options.endDate.toISOString().split("T")[0]}`,
-      bySize, bySource, byPayment,
+      bySize,
+      bySource,
+      byPayment,
     };
   }
 
   static async getSummaryReport(volunteerId?: string) {
     const now = new Date();
-    const startOfToday = new Date(now); startOfToday.setHours(0, 0, 0, 0);
-    const startOfYesterday = new Date(startOfToday); startOfYesterday.setDate(startOfYesterday.getDate() - 1);
-    const start7 = new Date(startOfToday); start7.setDate(start7.getDate() - 7);
-    const start30 = new Date(startOfToday); start30.setDate(start30.getDate() - 30);
+    const startOfToday = new Date(now);
+    startOfToday.setHours(0, 0, 0, 0);
+    const startOfYesterday = new Date(startOfToday);
+    startOfYesterday.setDate(startOfYesterday.getDate() - 1);
+    const start7 = new Date(startOfToday);
+    start7.setDate(start7.getDate() - 7);
+    const start30 = new Date(startOfToday);
+    start30.setDate(start30.getDate() - 30);
 
     const [yesterday, last7Days, last30Days] = await Promise.all([
       this.getDistributionTotals({ startDate: startOfYesterday, endDate: startOfToday, volunteerId }),
       this.getDistributionTotals({ startDate: start7, endDate: now, volunteerId }),
       this.getDistributionTotals({ startDate: start30, endDate: now, volunteerId }),
     ]);
+
     return { yesterday, last7Days, last30Days };
   }
 
   static async getInventoryReport() {
-    const { rows } = await query(
-      `SELECT b.id AS book_id, b.title AS book_title, b.size AS book_size,
-              COALESCE(SUM(sm.quantity), 0)::int AS current_stock
-       FROM books b
-       LEFT JOIN stock_movements sm ON sm.book_id = b.id
-       WHERE b.is_active = TRUE
-       GROUP BY b.id, b.title, b.size, b.sort_order
-       ORDER BY b.sort_order ASC`
-    );
+    const db = getDb();
+
+    const pipeline = [
+      { $match: { isActive: true } },
+      {
+        $lookup: {
+          from: "stockMovements",
+          localField: "_id",
+          foreignField: "bookId",
+          as: "movements",
+        },
+      },
+      {
+        $project: {
+          bookId: "$_id",
+          bookTitle: "$title",
+          bookSize: "$size",
+          sortOrder: 1,
+          currentStock: {
+            $reduce: {
+              input: "$movements",
+              initialValue: 0,
+              in: { $add: ["$$value", "$$this.quantity"] },
+            },
+          },
+        },
+      },
+      { $sort: { sortOrder: 1 as const } },
+    ];
+
+    const rows = await db.collection("books").aggregate(pipeline).toArray();
     return rows.map((r) => ({
-      bookId: r.book_id, bookTitle: r.book_title, bookSize: r.book_size, currentStock: r.current_stock,
+      bookId: r.bookId.toString(),
+      bookTitle: r.bookTitle,
+      bookSize: r.bookSize,
+      currentStock: r.currentStock,
     }));
   }
 }
