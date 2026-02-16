@@ -1,2 +1,2 @@
 export { env } from "./env";
-export { prisma, connectDatabase, disconnectDatabase } from "./database";
+export { pool, query, getClient, withTransaction, connectDatabase, disconnectDatabase } from "./database";

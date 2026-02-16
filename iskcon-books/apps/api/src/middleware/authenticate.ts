@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
-import { env, prisma } from "../config";
+import { env, query } from "../config";
 import { UnauthorizedError, ForbiddenError } from "../utils/errors";
 
 export interface JwtPayload {
@@ -22,11 +22,7 @@ declare global {
   }
 }
 
-export function authenticate(
-  req: Request,
-  _res: Response,
-  next: NextFunction
-): void {
+export function authenticate(req: Request, _res: Response, next: NextFunction): void {
   try {
     const authHeader = req.headers.authorization;
     if (!authHeader?.startsWith("Bearer ")) {
@@ -36,29 +32,12 @@ export function authenticate(
     const token = authHeader.split(" ")[1];
     const decoded = jwt.verify(token, env.JWT_SECRET) as JwtPayload;
 
-    prisma.user
-      .findUnique({
-        where: { id: decoded.userId },
-        select: {
-          id: true,
-          identifier: true,
-          name: true,
-          role: true,
-          status: true,
-        },
-      })
-      .then((user) => {
-        if (!user) {
-          return next(new UnauthorizedError("User not found"));
-        }
-        if (user.status === "PENDING") {
-          return next(
-            new ForbiddenError("Account is pending approval")
-          );
-        }
-        if (user.status === "SUSPENDED") {
-          return next(new ForbiddenError("Account is suspended"));
-        }
+    query("SELECT id, identifier, name, role, status FROM users WHERE id = $1", [decoded.userId])
+      .then(({ rows }) => {
+        if (rows.length === 0) return next(new UnauthorizedError("User not found"));
+        const user = rows[0];
+        if (user.status === "PENDING") return next(new ForbiddenError("Account is pending approval"));
+        if (user.status === "SUSPENDED") return next(new ForbiddenError("Account is suspended"));
         req.user = user;
         next();
       })

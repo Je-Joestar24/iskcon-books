@@ -8,13 +8,8 @@ COPY apps/api/package.json apps/api/
 COPY packages/shared/package.json packages/shared/
 RUN npm ci --workspace=apps/api --workspace=packages/shared --include-workspace-root
 
-# Generate Prisma client
-FROM deps AS prisma
-COPY apps/api/prisma ./apps/api/prisma
-RUN npx prisma generate --schema=apps/api/prisma/schema.prisma
-
 # Build
-FROM prisma AS build
+FROM deps AS build
 COPY packages/shared ./packages/shared
 COPY apps/api ./apps/api
 RUN npm run build --workspace=apps/api
@@ -27,8 +22,7 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/api/node_modules ./apps/api/node_modules
 COPY --from=deps /app/packages/shared/node_modules ./packages/shared/node_modules
 COPY --from=build /app/apps/api/dist ./apps/api/dist
-COPY --from=build /app/apps/api/prisma ./apps/api/prisma
-COPY --from=prisma /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=build /app/apps/api/src/db ./apps/api/src/db
 COPY apps/api/package.json ./apps/api/
 COPY packages/shared/package.json ./packages/shared/
 COPY packages/shared/src ./packages/shared/src
@@ -37,4 +31,4 @@ COPY package.json ./
 WORKDIR /app/apps/api
 EXPOSE 3000
 
-CMD ["sh", "-c", "npx prisma migrate deploy && node dist/app.js"]
+CMD ["sh", "-c", "node dist/db/migrate.js && node dist/app.js"]

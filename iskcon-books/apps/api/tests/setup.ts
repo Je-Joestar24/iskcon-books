@@ -1,6 +1,5 @@
 import { beforeAll, afterAll } from "vitest";
 
-// Set test environment variables before any imports
 process.env.DATABASE_URL =
   process.env.DATABASE_URL ||
   "postgresql://iskcon:iskcon_dev@localhost:5432/iskcon_books_test?schema=public";
@@ -12,10 +11,10 @@ process.env.NODE_ENV = "test";
 process.env.API_PORT = "3001";
 
 beforeAll(async () => {
-  // Database setup would go here (prisma migrate reset --force)
+  // Migration is expected to be run before tests (npm run db:migrate)
 });
 
 afterAll(async () => {
-  const { prisma } = await import("../src/config/database");
-  await prisma.$disconnect();
+  const { pool } = await import("../src/config/database");
+  await pool.end();
 });

@@ -1,16 +1,14 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { PrismaClient } from "@prisma/client";
+import { Pool } from "pg";
 import bcrypt from "bcryptjs";
 
-const prisma = new PrismaClient({
-  datasources: {
-    db: {
-      url:
-        process.env.DATABASE_URL ||
-        "postgresql://iskcon:iskcon_dev@localhost:5432/iskcon_books_test?schema=public",
-    },
-  },
+const pool = new Pool({
+  connectionString:
+    process.env.DATABASE_URL ||
+    "postgresql://iskcon:iskcon_dev@localhost:5432/iskcon_books_test?schema=public",
 });
+
+const q = (text: string, params?: any[]) => pool.query(text, params);
 
 describe("Distribution Approval Flow", () => {
   let volunteerId: string;
@@ -18,298 +16,194 @@ describe("Distribution Approval Flow", () => {
   let bookId: string;
 
   beforeAll(async () => {
-    // Clean up test data
-    await prisma.auditEvent.deleteMany();
-    await prisma.ledgerEntry.deleteMany();
-    await prisma.stockMovement.deleteMany();
-    await prisma.distributionLine.deleteMany();
-    await prisma.distributionBatch.deleteMany();
-    await prisma.priceRule.deleteMany();
-    await prisma.book.deleteMany();
-    await prisma.user.deleteMany();
+    // Clean up
+    await q("DELETE FROM audit_events");
+    await q("DELETE FROM ledger_entries");
+    await q("DELETE FROM stock_movements");
+    await q("DELETE FROM distribution_lines");
+    await q("DELETE FROM distribution_batches");
+    await q("DELETE FROM price_rules");
+    await q("DELETE FROM books");
+    await q("DELETE FROM users");
 
-    // Create test users
     const hash = await bcrypt.hash("password", 4);
 
-    const volunteer = await prisma.user.create({
-      data: {
-        identifier: "test-volunteer",
-        passwordHash: hash,
-        name: "Test Volunteer",
-        role: "VOLUNTEER",
-        status: "ACTIVE",
-      },
-    });
-    volunteerId = volunteer.id;
+    const { rows: [vol] } = await q(
+      "INSERT INTO users (identifier, password_hash, name, role, status) VALUES ('test-vol', $1, 'Test Volunteer', 'VOLUNTEER', 'ACTIVE') RETURNING id",
+      [hash]
+    );
+    volunteerId = vol.id;
 
-    const approver = await prisma.user.create({
-      data: {
-        identifier: "test-coordinator",
-        passwordHash: hash,
-        name: "Test Coordinator",
-        role: "COORDINATOR",
-        status: "ACTIVE",
-      },
-    });
-    approverId = approver.id;
+    const { rows: [app] } = await q(
+      "INSERT INTO users (identifier, password_hash, name, role, status) VALUES ('test-coord', $1, 'Test Coordinator', 'COORDINATOR', 'ACTIVE') RETURNING id",
+      [hash]
+    );
+    approverId = app.id;
 
-    // Create test book with price
-    const book = await prisma.book.create({
-      data: {
-        title: "Test Book",
-        size: "MEDIUM",
-        sku: "test-book-001",
-      },
-    });
+    const { rows: [book] } = await q(
+      "INSERT INTO books (title, size, sku) VALUES ('Test Book', 'MEDIUM', 'test-001') RETURNING id"
+    );
     bookId = book.id;
 
-    await prisma.priceRule.create({
-      data: {
-        bookId: book.id,
-        price: 15.0,
-        isActive: true,
-      },
-    });
-
-    // Add initial stock
-    await prisma.stockMovement.create({
-      data: {
-        bookId: book.id,
-        movementType: "PURCHASE_IN",
-        quantity: 100,
-        performedById: approverId,
-        notes: "Initial test stock",
-      },
-    });
+    await q("INSERT INTO price_rules (book_id, price, is_active) VALUES ($1, 15.00, TRUE)", [bookId]);
+    await q(
+      "INSERT INTO stock_movements (book_id, movement_type, quantity, performed_by_id, notes) VALUES ($1, 'PURCHASE_IN', 100, $2, 'Initial')",
+      [bookId, approverId]
+    );
   });
 
   it("temple stock distribution does NOT reduce inventory before approval", async () => {
-    // Create a temple stock distribution
-    const batch = await prisma.distributionBatch.create({
-      data: {
-        volunteerId,
-        stockSource: "TEMPLE",
-        paymentType: "PAID",
-        status: "PENDING_APPROVAL",
-        lines: {
-          create: [{ bookId, quantity: 5, unitPrice: 15.0 }],
-        },
-      },
-    });
+    const { rows: [batch] } = await q(
+      `INSERT INTO distribution_batches (volunteer_id, stock_source, payment_type, status)
+       VALUES ($1, 'TEMPLE', 'PAID', 'PENDING_APPROVAL') RETURNING id`,
+      [volunteerId]
+    );
+    await q(
+      "INSERT INTO distribution_lines (batch_id, book_id, quantity, unit_price) VALUES ($1, $2, 5, 15.00)",
+      [batch.id, bookId]
+    );
 
-    // Check inventory - should still be 100 (not reduced)
-    const stockResult = await prisma.stockMovement.aggregate({
-      where: { bookId },
-      _sum: { quantity: true },
-    });
+    const { rows: [stock] } = await q(
+      "SELECT COALESCE(SUM(quantity), 0)::int AS total FROM stock_movements WHERE book_id = $1", [bookId]
+    );
+    expect(stock.total).toBe(100);
 
-    expect(stockResult._sum.quantity).toBe(100);
+    const { rows: ledger } = await q(
+      "SELECT * FROM ledger_entries WHERE reference_id = $1", [batch.id]
+    );
+    expect(ledger).toHaveLength(0);
 
-    // Check no ledger entry yet
-    const ledgerEntries = await prisma.ledgerEntry.findMany({
-      where: { referenceId: batch.id },
-    });
-
-    expect(ledgerEntries).toHaveLength(0);
-
-    // Clean up for next test
-    await prisma.distributionLine.deleteMany({ where: { batchId: batch.id } });
-    await prisma.distributionBatch.delete({ where: { id: batch.id } });
+    await q("DELETE FROM distribution_lines WHERE batch_id = $1", [batch.id]);
+    await q("DELETE FROM distribution_batches WHERE id = $1", [batch.id]);
   });
 
   it("approval reduces inventory exactly once", async () => {
-    const batch = await prisma.distributionBatch.create({
-      data: {
-        volunteerId,
-        stockSource: "TEMPLE",
-        paymentType: "PAID",
-        status: "PENDING_APPROVAL",
-        lines: {
-          create: [{ bookId, quantity: 10, unitPrice: 15.0 }],
-        },
-      },
-      include: { lines: true },
-    });
+    const { rows: [batch] } = await q(
+      `INSERT INTO distribution_batches (volunteer_id, stock_source, payment_type, status)
+       VALUES ($1, 'TEMPLE', 'PAID', 'PENDING_APPROVAL') RETURNING id`,
+      [volunteerId]
+    );
+    await q(
+      "INSERT INTO distribution_lines (batch_id, book_id, quantity, unit_price) VALUES ($1, $2, 10, 15.00)",
+      [batch.id, bookId]
+    );
 
-    // Approve - simulating what DistributionsService.approve does
-    await prisma.$transaction(async (tx) => {
-      await tx.distributionBatch.update({
-        where: { id: batch.id },
-        data: {
-          status: "APPROVED",
-          approvedById: approverId,
-          approvedAt: new Date(),
-        },
-      });
+    // Simulate approval transaction
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "UPDATE distribution_batches SET status = 'APPROVED', approved_by_id = $1, approved_at = NOW() WHERE id = $2",
+        [approverId, batch.id]
+      );
+      await client.query(
+        `INSERT INTO stock_movements (book_id, movement_type, quantity, reference_type, reference_id, performed_by_id)
+         VALUES ($1, 'DISTRIBUTION_OUT', -10, 'distribution', $2, $3)`,
+        [bookId, batch.id, approverId]
+      );
+      await client.query(
+        `INSERT INTO ledger_entries (user_id, entry_type, amount, reference_type, reference_id, description)
+         VALUES ($1, 'CHARGE', 150.00, 'distribution', $2, 'Distribution charge')`,
+        [volunteerId, batch.id]
+      );
+      await client.query("COMMIT");
+    } catch (e) {
+      await client.query("ROLLBACK");
+      throw e;
+    } finally {
+      client.release();
+    }
 
-      for (const line of batch.lines) {
-        await tx.stockMovement.create({
-          data: {
-            bookId: line.bookId,
-            movementType: "DISTRIBUTION_OUT",
-            quantity: -line.quantity,
-            referenceType: "distribution",
-            referenceId: batch.id,
-            performedById: approverId,
-          },
-        });
-      }
+    const { rows: [stock] } = await q(
+      "SELECT COALESCE(SUM(quantity), 0)::int AS total FROM stock_movements WHERE book_id = $1", [bookId]
+    );
+    expect(stock.total).toBe(90);
 
-      await tx.ledgerEntry.create({
-        data: {
-          userId: volunteerId,
-          entryType: "CHARGE",
-          amount: 150.0, // 10 * $15
-          referenceType: "distribution",
-          referenceId: batch.id,
-          description: "Distribution charge",
-        },
-      });
-    });
-
-    // Verify inventory reduced by exactly 10
-    const stockResult = await prisma.stockMovement.aggregate({
-      where: { bookId },
-      _sum: { quantity: true },
-    });
-
-    expect(stockResult._sum.quantity).toBe(90); // 100 - 10
-
-    // Verify exactly one stock movement for this distribution
-    const movements = await prisma.stockMovement.findMany({
-      where: { referenceId: batch.id },
-    });
-
+    const { rows: movements } = await q(
+      "SELECT * FROM stock_movements WHERE reference_id = $1", [batch.id]
+    );
     expect(movements).toHaveLength(1);
     expect(movements[0].quantity).toBe(-10);
   });
 
   it("approval creates ledger charge when PAID", async () => {
-    const ledgerEntries = await prisma.ledgerEntry.findMany({
-      where: {
-        userId: volunteerId,
-        entryType: "CHARGE",
-      },
-    });
-
-    expect(ledgerEntries.length).toBeGreaterThan(0);
-
-    const totalCharge = ledgerEntries.reduce(
-      (sum, e) => sum + Number(e.amount),
-      0
+    const { rows } = await q(
+      "SELECT * FROM ledger_entries WHERE user_id = $1 AND entry_type = 'CHARGE'",
+      [volunteerId]
     );
-
+    expect(rows.length).toBeGreaterThan(0);
+    const totalCharge = rows.reduce((s, e) => s + Number(e.amount), 0);
     expect(totalCharge).toBe(150);
   });
 
   it("rejection does not change inventory or ledger", async () => {
-    // Record current state
-    const stockBefore = await prisma.stockMovement.aggregate({
-      where: { bookId },
-      _sum: { quantity: true },
-    });
-    const ledgerBefore = await prisma.ledgerEntry.count({
-      where: { userId: volunteerId },
-    });
+    const { rows: [stockBefore] } = await q(
+      "SELECT COALESCE(SUM(quantity), 0)::int AS total FROM stock_movements WHERE book_id = $1", [bookId]
+    );
+    const { rows: [ledgerBefore] } = await q(
+      "SELECT COUNT(*)::int AS cnt FROM ledger_entries WHERE user_id = $1", [volunteerId]
+    );
 
-    // Create and reject a distribution
-    const batch = await prisma.distributionBatch.create({
-      data: {
-        volunteerId,
-        stockSource: "TEMPLE",
-        paymentType: "PAID",
-        status: "PENDING_APPROVAL",
-        lines: {
-          create: [{ bookId, quantity: 20, unitPrice: 15.0 }],
-        },
-      },
-    });
+    const { rows: [batch] } = await q(
+      `INSERT INTO distribution_batches (volunteer_id, stock_source, payment_type, status)
+       VALUES ($1, 'TEMPLE', 'PAID', 'PENDING_APPROVAL') RETURNING id`,
+      [volunteerId]
+    );
+    await q(
+      "INSERT INTO distribution_lines (batch_id, book_id, quantity, unit_price) VALUES ($1, $2, 20, 15.00)",
+      [batch.id, bookId]
+    );
 
-    await prisma.distributionBatch.update({
-      where: { id: batch.id },
-      data: {
-        status: "REJECTED",
-        approvedById: approverId,
-        approvedAt: new Date(),
-      },
-    });
+    await q(
+      "UPDATE distribution_batches SET status = 'REJECTED', approved_by_id = $1, approved_at = NOW() WHERE id = $2",
+      [approverId, batch.id]
+    );
 
-    // Verify no inventory change
-    const stockAfter = await prisma.stockMovement.aggregate({
-      where: { bookId },
-      _sum: { quantity: true },
-    });
+    const { rows: [stockAfter] } = await q(
+      "SELECT COALESCE(SUM(quantity), 0)::int AS total FROM stock_movements WHERE book_id = $1", [bookId]
+    );
+    expect(stockAfter.total).toBe(stockBefore.total);
 
-    expect(stockAfter._sum.quantity).toBe(stockBefore._sum.quantity);
-
-    // Verify no new ledger entries
-    const ledgerAfter = await prisma.ledgerEntry.count({
-      where: { userId: volunteerId },
-    });
-
-    expect(ledgerAfter).toBe(ledgerBefore);
+    const { rows: [ledgerAfter] } = await q(
+      "SELECT COUNT(*)::int AS cnt FROM ledger_entries WHERE user_id = $1", [volunteerId]
+    );
+    expect(ledgerAfter.cnt).toBe(ledgerBefore.cnt);
   });
 
   it("ledger balance calculation is correct", async () => {
-    const balance = await prisma.ledgerEntry.aggregate({
-      where: { userId: volunteerId },
-      _sum: { amount: true },
-    });
+    const { rows: [bal] } = await q(
+      "SELECT COALESCE(SUM(amount), 0)::numeric AS balance FROM ledger_entries WHERE user_id = $1",
+      [volunteerId]
+    );
+    expect(Number(bal.balance)).toBe(150);
 
-    // Should be +150 (charge from the approved distribution)
-    expect(Number(balance._sum.amount)).toBe(150);
+    await q(
+      `INSERT INTO ledger_entries (user_id, entry_type, amount, reference_type, description)
+       VALUES ($1, 'PAYMENT', -50, 'payment', 'Partial payment')`,
+      [volunteerId]
+    );
 
-    // Record a payment
-    await prisma.ledgerEntry.create({
-      data: {
-        userId: volunteerId,
-        entryType: "PAYMENT",
-        amount: -50,
-        referenceType: "payment",
-        description: "Partial payment",
-      },
-    });
-
-    const newBalance = await prisma.ledgerEntry.aggregate({
-      where: { userId: volunteerId },
-      _sum: { amount: true },
-    });
-
-    // 150 - 50 = 100
-    expect(Number(newBalance._sum.amount)).toBe(100);
+    const { rows: [newBal] } = await q(
+      "SELECT COALESCE(SUM(amount), 0)::numeric AS balance FROM ledger_entries WHERE user_id = $1",
+      [volunteerId]
+    );
+    expect(Number(newBal.balance)).toBe(100);
   });
 
   it("reporting excludes pending/rejected temple distributions", async () => {
-    // Count approved distributions only
-    const approvedBatches = await prisma.distributionBatch.findMany({
-      where: { status: "APPROVED" },
-      include: {
-        lines: { include: { book: { select: { size: true } } } },
-      },
-    });
+    const { rows } = await q(
+      `SELECT COALESCE(SUM(dl.quantity), 0)::int AS total
+       FROM distribution_batches db
+       JOIN distribution_lines dl ON dl.batch_id = db.id
+       WHERE db.status = 'APPROVED'`
+    );
+    expect(rows[0].total).toBe(10);
 
-    let totalApproved = 0;
-    for (const batch of approvedBatches) {
-      for (const line of batch.lines) {
-        totalApproved += line.quantity;
-      }
-    }
-
-    // Only the approved distribution (10 books) should count
-    expect(totalApproved).toBe(10);
-
-    // Pending and rejected distributions should NOT be in the count
-    const allBatches = await prisma.distributionBatch.findMany({
-      include: { lines: true },
-    });
-
-    let totalAll = 0;
-    for (const batch of allBatches) {
-      for (const line of batch.lines) {
-        totalAll += line.quantity;
-      }
-    }
-
-    expect(totalAll).toBeGreaterThan(totalApproved);
+    const { rows: allRows } = await q(
+      `SELECT COALESCE(SUM(dl.quantity), 0)::int AS total
+       FROM distribution_batches db
+       JOIN distribution_lines dl ON dl.batch_id = db.id`
+    );
+    expect(allRows[0].total).toBeGreaterThan(10);
   });
 });

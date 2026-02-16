@@ -1,102 +1,79 @@
-import { Prisma } from "@prisma/client";
-import { prisma } from "../../config";
+import { query } from "../../config";
 import { NotFoundError } from "../../utils/errors";
 import { AuditService } from "../audit/audit.service";
 import type { CreateBookInput, UpdateBookInput } from "@iskcon/shared";
 
 export class BooksService {
-  static async findMany(options: {
-    page?: number;
-    limit?: number;
-    size?: string;
-    search?: string;
-    activeOnly?: boolean;
-  }) {
+  static async findMany(options: { page?: number; limit?: number; size?: string; search?: string; activeOnly?: boolean }) {
     const page = options.page || 1;
     const limit = options.limit || 100;
-    const skip = (page - 1) * limit;
+    const offset = (page - 1) * limit;
 
-    const where: Prisma.BookWhereInput = {};
-    if (options.size) where.size = options.size as any;
-    if (options.activeOnly !== false) where.isActive = true;
+    const conditions: string[] = [];
+    const values: any[] = [];
+    let idx = 1;
+
+    if (options.size) { conditions.push(`b.size = $${idx++}`); values.push(options.size); }
+    if (options.activeOnly !== false) { conditions.push(`b.is_active = TRUE`); }
     if (options.search) {
-      where.OR = [
-        { title: { contains: options.search, mode: "insensitive" } },
-        { author: { contains: options.search, mode: "insensitive" } },
-      ];
+      conditions.push(`(b.title ILIKE $${idx} OR b.author ILIKE $${idx})`);
+      values.push(`%${options.search}%`);
+      idx++;
     }
 
-    const [books, total] = await Promise.all([
-      prisma.book.findMany({
-        where,
-        include: {
-          priceRules: {
-            where: { isActive: true },
-            orderBy: { createdAt: "desc" },
-            take: 1,
-          },
-        },
-        orderBy: { sortOrder: "asc" },
-        skip,
-        take: limit,
-      }),
-      prisma.book.count({ where }),
-    ]);
+    const where = conditions.length > 0 ? "WHERE " + conditions.join(" AND ") : "";
 
-    const data = books.map((book) => ({
-      id: book.id,
-      title: book.title,
-      author: book.author,
-      size: book.size,
-      sku: book.sku,
-      isActive: book.isActive,
-      sortOrder: book.sortOrder,
-      currentPrice: book.priceRules[0]
-        ? Number(book.priceRules[0].price)
-        : null,
-    }));
+    const countRes = await query(`SELECT COUNT(*) FROM books b ${where}`, values);
+    const total = parseInt(countRes.rows[0].count, 10);
+
+    const dataRes = await query(
+      `SELECT b.*,
+              (SELECT pr.price FROM price_rules pr
+               WHERE pr.book_id = b.id AND pr.is_active = TRUE
+               ORDER BY pr.created_at DESC LIMIT 1) AS current_price
+       FROM books b
+       ${where}
+       ORDER BY b.sort_order ASC
+       LIMIT $${idx++} OFFSET $${idx++}`,
+      [...values, limit, offset]
+    );
 
     return {
-      data,
-      pagination: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-      },
+      data: dataRes.rows.map((b) => ({
+        id: b.id, title: b.title, author: b.author, size: b.size, sku: b.sku,
+        isActive: b.is_active, sortOrder: b.sort_order,
+        currentPrice: b.current_price ? Number(b.current_price) : null,
+      })),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };
   }
 
   static async findById(id: string) {
-    const book = await prisma.book.findUnique({
-      where: { id },
-      include: {
-        priceRules: {
-          orderBy: { createdAt: "desc" },
-          take: 5,
-        },
-      },
-    });
+    const { rows } = await query("SELECT * FROM books WHERE id = $1", [id]);
+    if (rows.length === 0) throw new NotFoundError("Book");
+    const b = rows[0];
 
-    if (!book) throw new NotFoundError("Book");
+    const { rows: prices } = await query(
+      "SELECT * FROM price_rules WHERE book_id = $1 ORDER BY created_at DESC LIMIT 5", [id]
+    );
+    const activePrice = prices.find((p) => p.is_active);
+
     return {
-      ...book,
-      currentPrice: book.priceRules.find((p) => p.isActive)
-        ? Number(book.priceRules.find((p) => p.isActive)!.price)
-        : null,
+      id: b.id, title: b.title, author: b.author, size: b.size, sku: b.sku,
+      isActive: b.is_active, sortOrder: b.sort_order,
+      currentPrice: activePrice ? Number(activePrice.price) : null,
+      priceRules: prices,
     };
   }
 
   static async create(input: CreateBookInput, actorId: string) {
-    const book = await prisma.book.create({
-      data: {
-        title: input.title,
-        author: input.author,
-        size: input.size as any,
-        sku: input.sku,
-        sortOrder: input.sortOrder,
-      },
-    });
+    const { rows } = await query(
+      `INSERT INTO books (title, author, size, sku, sort_order)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING *`,
+      [input.title, input.author || null, input.size, input.sku || null, input.sortOrder || 0]
+    );
+    const book = rows[0];
 
     await AuditService.log({
       actorId,
@@ -111,63 +88,60 @@ export class BooksService {
   }
 
   static async update(id: string, input: UpdateBookInput, actorId: string) {
-    const existing = await prisma.book.findUnique({ where: { id } });
-    if (!existing) throw new NotFoundError("Book");
+    const { rows: existing } = await query("SELECT * FROM books WHERE id = $1", [id]);
+    if (existing.length === 0) throw new NotFoundError("Book");
 
-    const book = await prisma.book.update({
-      where: { id },
-      data: {
-        ...(input.title !== undefined && { title: input.title }),
-        ...(input.author !== undefined && { author: input.author }),
-        ...(input.size !== undefined && { size: input.size as any }),
-        ...(input.sku !== undefined && { sku: input.sku }),
-        ...(input.sortOrder !== undefined && { sortOrder: input.sortOrder }),
-        ...(input.isActive !== undefined && { isActive: input.isActive }),
-      },
-    });
+    const sets: string[] = [];
+    const vals: any[] = [];
+    let idx = 1;
+
+    if (input.title !== undefined) { sets.push(`title = $${idx++}`); vals.push(input.title); }
+    if (input.author !== undefined) { sets.push(`author = $${idx++}`); vals.push(input.author); }
+    if (input.size !== undefined) { sets.push(`size = $${idx++}`); vals.push(input.size); }
+    if (input.sku !== undefined) { sets.push(`sku = $${idx++}`); vals.push(input.sku); }
+    if (input.sortOrder !== undefined) { sets.push(`sort_order = $${idx++}`); vals.push(input.sortOrder); }
+    if (input.isActive !== undefined) { sets.push(`is_active = $${idx++}`); vals.push(input.isActive); }
+    sets.push(`updated_at = NOW()`);
+
+    const { rows } = await query(
+      `UPDATE books SET ${sets.join(", ")} WHERE id = $${idx} RETURNING *`,
+      [...vals, id]
+    );
 
     await AuditService.log({
       actorId,
       action: "BOOK_UPDATED",
       entityType: "Book",
-      entityId: book.id,
-      summary: `Book updated: ${book.title}`,
+      entityId: id,
+      summary: `Book updated: ${rows[0].title}`,
       meta: { changes: input },
     });
 
-    return book;
+    return rows[0];
   }
 
-  static async setPrice(
-    bookId: string,
-    price: number,
-    actorId: string
-  ) {
-    const book = await prisma.book.findUnique({ where: { id: bookId } });
-    if (!book) throw new NotFoundError("Book");
+  static async setPrice(bookId: string, price: number, actorId: string) {
+    const { rows: existing } = await query("SELECT * FROM books WHERE id = $1", [bookId]);
+    if (existing.length === 0) throw new NotFoundError("Book");
 
-    await prisma.priceRule.updateMany({
-      where: { bookId, isActive: true },
-      data: { isActive: false },
-    });
+    await query("UPDATE price_rules SET is_active = FALSE WHERE book_id = $1 AND is_active = TRUE", [bookId]);
 
-    const priceRule = await prisma.priceRule.create({
-      data: {
-        bookId,
-        price,
-        isActive: true,
-      },
-    });
+    const { rows } = await query(
+      `INSERT INTO price_rules (book_id, price, is_active)
+       VALUES ($1, $2, TRUE)
+       RETURNING *`,
+      [bookId, price]
+    );
 
     await AuditService.log({
       actorId,
       action: "PRICE_CHANGED",
       entityType: "PriceRule",
-      entityId: priceRule.id,
-      summary: `Price set to $${price} for ${book.title}`,
+      entityId: rows[0].id,
+      summary: `Price set to $${price} for ${existing[0].title}`,
       meta: { bookId, price },
     });
 
-    return priceRule;
+    return rows[0];
   }
 }
