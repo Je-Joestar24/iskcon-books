@@ -19,6 +19,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck --workspace=@iskcon/shared
       - run: npm run typecheck --workspace=@iskcon/api
+      - run: npm run typecheck --workspace=@iskcon/web
 
   test:
     runs-on: ubuntu-latest
@@ -67,3 +68,4 @@ jobs:
       - run: npm ci
       - run: npx prisma generate --schema=apps/api/prisma/schema.prisma
       - run: npm run build --workspace=@iskcon/api
+      - run: npm run build --workspace=@iskcon/web

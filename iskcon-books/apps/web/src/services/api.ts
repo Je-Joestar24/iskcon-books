@@ -1,46 +1,42 @@
-import type {
-  ApiResponse,
-  AuthTokens,
-  AuthUser,
-  PaginatedResponse,
-} from "@iskcon/shared";
+import type { ApiResponse, PaginatedResponse, AuthUser } from "@iskcon/shared";
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL || "http://localhost:3000/api";
+const API_URL = "/api";
 
-let accessToken: string | null = null;
-let refreshToken: string | null = null;
+let accessToken: string | null = localStorage.getItem("accessToken");
+let refreshToken: string | null = localStorage.getItem("refreshToken");
 let onTokenRefreshFailed: (() => void) | null = null;
 
 export function setTokens(access: string, refresh: string) {
   accessToken = access;
   refreshToken = refresh;
+  localStorage.setItem("accessToken", access);
+  localStorage.setItem("refreshToken", refresh);
 }
 
 export function clearTokens() {
   accessToken = null;
   refreshToken = null;
+  localStorage.removeItem("accessToken");
+  localStorage.removeItem("refreshToken");
+  localStorage.removeItem("user");
 }
 
 export function setOnTokenRefreshFailed(callback: () => void) {
   onTokenRefreshFailed = callback;
 }
 
-async function refreshAccessToken(): Promise<boolean> {
+async function tryRefresh(): Promise<boolean> {
   if (!refreshToken) return false;
-
   try {
     const res = await fetch(`${API_URL}/auth/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken }),
     });
-
     if (!res.ok) return false;
-
     const data = await res.json();
     if (data.success && data.data) {
-      accessToken = data.data.accessToken;
-      refreshToken = data.data.refreshToken;
+      setTokens(data.data.accessToken, data.data.refreshToken);
       return true;
     }
     return false;
@@ -49,32 +45,20 @@ async function refreshAccessToken(): Promise<boolean> {
   }
 }
 
-async function apiFetch<T>(
-  path: string,
-  options: RequestInit = {}
-): Promise<T> {
+async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(options.headers as Record<string, string>),
   };
+  if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
 
-  if (accessToken) {
-    headers["Authorization"] = `Bearer ${accessToken}`;
-  }
-
-  let res = await fetch(`${API_URL}${path}`, {
-    ...options,
-    headers,
-  });
+  let res = await fetch(`${API_URL}${path}`, { ...options, headers });
 
   if (res.status === 401 && refreshToken) {
-    const refreshed = await refreshAccessToken();
-    if (refreshed) {
+    const ok = await tryRefresh();
+    if (ok) {
       headers["Authorization"] = `Bearer ${accessToken}`;
-      res = await fetch(`${API_URL}${path}`, {
-        ...options,
-        headers,
-      });
+      res = await fetch(`${API_URL}${path}`, { ...options, headers });
     } else {
       onTokenRefreshFailed?.();
       throw new Error("Session expired. Please log in again.");
@@ -82,81 +66,53 @@ async function apiFetch<T>(
   }
 
   const data = await res.json();
-
-  if (!res.ok) {
-    throw new Error(data.error || data.message || "Request failed");
-  }
-
+  if (!res.ok) throw new Error(data.error || data.message || "Request failed");
   return data;
 }
 
-// Auth
+/* ─── Auth ─── */
 export const authApi = {
   login: (identifier: string, password: string) =>
     apiFetch<ApiResponse<{ accessToken: string; refreshToken: string; user: AuthUser }>>(
       "/auth/login",
-      {
-        method: "POST",
-        body: JSON.stringify({ identifier, password }),
-      }
+      { method: "POST", body: JSON.stringify({ identifier, password }) }
     ),
-
   register: (identifier: string, password: string, name: string) =>
     apiFetch<ApiResponse<AuthUser>>("/auth/register", {
       method: "POST",
       body: JSON.stringify({ identifier, password, name }),
     }),
-
   profile: () => apiFetch<ApiResponse<AuthUser>>("/auth/profile"),
 };
 
-// Books
+/* ─── Books ─── */
 export const booksApi = {
-  list: (params?: { search?: string; size?: string }) => {
-    const qs = new URLSearchParams(params as Record<string, string>).toString();
-    return apiFetch<PaginatedResponse<any>>(`/books${qs ? `?${qs}` : ""}`);
+  list: (params?: Record<string, string>) => {
+    const qs = params ? "?" + new URLSearchParams(params).toString() : "";
+    return apiFetch<PaginatedResponse<any>>(`/books${qs}`);
   },
   getById: (id: string) => apiFetch<ApiResponse<any>>(`/books/${id}`),
   create: (data: any) =>
-    apiFetch<ApiResponse<any>>("/books", {
-      method: "POST",
-      body: JSON.stringify(data),
-    }),
+    apiFetch<ApiResponse<any>>("/books", { method: "POST", body: JSON.stringify(data) }),
   update: (id: string, data: any) =>
-    apiFetch<ApiResponse<any>>(`/books/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify(data),
-    }),
+    apiFetch<ApiResponse<any>>(`/books/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   setPrice: (id: string, price: number) =>
-    apiFetch<ApiResponse<any>>(`/books/${id}/price`, {
-      method: "POST",
-      body: JSON.stringify({ price }),
-    }),
+    apiFetch<ApiResponse<any>>(`/books/${id}/price`, { method: "POST", body: JSON.stringify({ price }) }),
 };
 
-// Distributions
+/* ─── Distributions ─── */
 export const distributionsApi = {
   list: (params?: Record<string, string>) => {
-    const qs = new URLSearchParams(params).toString();
-    return apiFetch<PaginatedResponse<any>>(
-      `/distributions${qs ? `?${qs}` : ""}`
-    );
+    const qs = params ? "?" + new URLSearchParams(params).toString() : "";
+    return apiFetch<PaginatedResponse<any>>(`/distributions${qs}`);
   },
-  getById: (id: string) =>
-    apiFetch<ApiResponse<any>>(`/distributions/${id}`),
+  getById: (id: string) => apiFetch<ApiResponse<any>>(`/distributions/${id}`),
   create: (data: any) =>
-    apiFetch<ApiResponse<any>>("/distributions", {
-      method: "POST",
-      body: JSON.stringify(data),
-    }),
+    apiFetch<ApiResponse<any>>("/distributions", { method: "POST", body: JSON.stringify(data) }),
   submit: (id: string) =>
-    apiFetch<ApiResponse<any>>(`/distributions/${id}/submit`, {
-      method: "POST",
-    }),
+    apiFetch<ApiResponse<any>>(`/distributions/${id}/submit`, { method: "POST" }),
   approve: (id: string) =>
-    apiFetch<ApiResponse<any>>(`/distributions/${id}/approve`, {
-      method: "POST",
-    }),
+    apiFetch<ApiResponse<any>>(`/distributions/${id}/approve`, { method: "POST" }),
   reject: (id: string, reason?: string) =>
     apiFetch<ApiResponse<any>>(`/distributions/${id}/reject`, {
       method: "POST",
@@ -164,11 +120,10 @@ export const distributionsApi = {
     }),
 };
 
-// Inventory
+/* ─── Inventory ─── */
 export const inventoryApi = {
   list: () => apiFetch<ApiResponse<any[]>>("/inventory"),
-  getBookStock: (bookId: string) =>
-    apiFetch<ApiResponse<any>>(`/inventory/${bookId}`),
+  getBookStock: (bookId: string) => apiFetch<ApiResponse<any>>(`/inventory/${bookId}`),
   adjust: (bookId: string, quantity: number, notes: string) =>
     apiFetch<ApiResponse<any>>("/inventory/adjust", {
       method: "POST",
@@ -176,16 +131,13 @@ export const inventoryApi = {
     }),
 };
 
-// Ledger
+/* ─── Ledger ─── */
 export const ledgerApi = {
-  getBalance: (userId: string) =>
-    apiFetch<ApiResponse<any>>(`/ledger/balance/${userId}`),
+  getBalance: (userId: string) => apiFetch<ApiResponse<any>>(`/ledger/balance/${userId}`),
   getAllBalances: () => apiFetch<ApiResponse<any[]>>("/ledger/balances"),
   getEntries: (params?: Record<string, string>) => {
-    const qs = new URLSearchParams(params).toString();
-    return apiFetch<PaginatedResponse<any>>(
-      `/ledger/entries${qs ? `?${qs}` : ""}`
-    );
+    const qs = params ? "?" + new URLSearchParams(params).toString() : "";
+    return apiFetch<PaginatedResponse<any>>(`/ledger/entries${qs}`);
   },
   recordPayment: (userId: string, amount: number, description?: string) =>
     apiFetch<ApiResponse<any>>("/ledger/payment", {
@@ -194,40 +146,30 @@ export const ledgerApi = {
     }),
 };
 
-// Reports
+/* ─── Reports ─── */
 export const reportsApi = {
   summary: () => apiFetch<ApiResponse<any>>("/reports/summary"),
   distributionTotals: (startDate: string, endDate: string) =>
-    apiFetch<ApiResponse<any>>(
-      `/reports/distribution-totals?startDate=${startDate}&endDate=${endDate}`
-    ),
+    apiFetch<ApiResponse<any>>(`/reports/distribution-totals?startDate=${startDate}&endDate=${endDate}`),
   inventory: () => apiFetch<ApiResponse<any[]>>("/reports/inventory"),
 };
 
-// Audit
+/* ─── Audit ─── */
 export const auditApi = {
   list: (params?: Record<string, string>) => {
-    const qs = new URLSearchParams(params).toString();
-    return apiFetch<PaginatedResponse<any>>(
-      `/audit-events${qs ? `?${qs}` : ""}`
-    );
+    const qs = params ? "?" + new URLSearchParams(params).toString() : "";
+    return apiFetch<PaginatedResponse<any>>(`/audit-events${qs}`);
   },
 };
 
-// Users
+/* ─── Users ─── */
 export const usersApi = {
   list: (params?: Record<string, string>) => {
-    const qs = new URLSearchParams(params).toString();
-    return apiFetch<PaginatedResponse<any>>(`/users${qs ? `?${qs}` : ""}`);
+    const qs = params ? "?" + new URLSearchParams(params).toString() : "";
+    return apiFetch<PaginatedResponse<any>>(`/users${qs}`);
   },
   updateRole: (id: string, role: string) =>
-    apiFetch<ApiResponse<any>>(`/users/${id}/role`, {
-      method: "PATCH",
-      body: JSON.stringify({ role }),
-    }),
+    apiFetch<ApiResponse<any>>(`/users/${id}/role`, { method: "PATCH", body: JSON.stringify({ role }) }),
   updateStatus: (id: string, status: string) =>
-    apiFetch<ApiResponse<any>>(`/users/${id}/status`, {
-      method: "PATCH",
-      body: JSON.stringify({ status }),
-    }),
+    apiFetch<ApiResponse<any>>(`/users/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
 };

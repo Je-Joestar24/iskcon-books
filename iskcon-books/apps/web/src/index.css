@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #C62828;
+  --color-primary-light: #EF5350;
+  --color-primary-dark: #8E0000;
+  --color-secondary: #F9A825;
+  --color-secondary-light: #FFD95A;
+  --color-secondary-dark: #C17900;
+  --color-success: #2E7D32;
+  --color-warning: #F57F17;
+  --color-danger: #B00020;
+}
+
+/* Mobile-first touch improvements */
+@media (max-width: 768px) {
+  button, a, input, select, textarea {
+    min-height: 44px;
+  }
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 3px;
+}
