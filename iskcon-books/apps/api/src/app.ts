@@ -42,6 +42,14 @@ app.use("/api/purchase-orders", purchasesRoutes);
 app.use("/api/reports", reportsRoutes);
 app.use("/api/audit-events", auditRoutes);
 
+// Root route
+app.get('/', (req, res) => {
+  res.json({
+    message: 'Welcome to Books API',
+    version: '1.0.0',
+    status: 'running',
+  });
+});
 // 404 handler
 app.use((_req, res) => {
   res.status(404).json({ success: false, error: "Route not found" });

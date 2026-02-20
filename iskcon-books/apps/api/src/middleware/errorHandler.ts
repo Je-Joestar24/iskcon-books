@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { AppError } from "../utils/errors";
 import { logger } from "../utils/logger";
+import { env } from "../config";
 
 export function errorHandler(
   err: Error,
@@ -21,8 +22,9 @@ export function errorHandler(
     stack: err.stack,
   });
 
+  const isDev = env.NODE_ENV !== "production";
   res.status(500).json({
     success: false,
-    error: "Internal server error",
+    error: isDev ? err.message : "Internal server error",
   });
 }

@@ -1,5 +1,5 @@
 import { ObjectId } from "mongodb";
-import { getDb, toObjectId, withTransaction } from "../../config";
+import { getDb, toObjectId, withOptionalTransaction } from "../../config";
 import { NotFoundError, ForbiddenError, ConflictError, ValidationError } from "../../utils/errors";
 import { AuditService } from "../audit/audit.service";
 import type { CreateDistributionInput } from "@iskcon/shared";
@@ -129,11 +129,12 @@ export class DistributionsService {
    * Idempotent: rejects if already approved/rejected.
    */
   static async approve(batchId: string, approverId: string) {
-    return withTransaction(async (session) => {
+    return withOptionalTransaction(async (session) => {
       const db = getDb();
+      const opts = session ? { session } : {};
       const batch = await db.collection("distributionBatches").findOne(
         { _id: toObjectId(batchId) },
-        { session }
+        opts
       );
       if (!batch) throw new NotFoundError("Distribution");
 
@@ -154,7 +155,7 @@ export class DistributionsService {
             updatedAt: new Date(),
           },
         },
-        { session }
+        opts
       );
 
       // 2. Create stock movements for each line
@@ -170,7 +171,7 @@ export class DistributionsService {
       }));
 
       if (stockDocs.length > 0) {
-        await db.collection("stockMovements").insertMany(stockDocs, { session });
+        await db.collection("stockMovements").insertMany(stockDocs, opts);
       }
 
       // 3. If PAID, create ledger charge
@@ -191,7 +192,7 @@ export class DistributionsService {
               description: `Charge for distribution batch ${batchId}`,
               createdAt: new Date(),
             },
-            { session }
+            opts
           );
         }
       }
@@ -210,7 +211,7 @@ export class DistributionsService {
             lineCount: batch.lines.length,
           },
         },
-        session
+        session ?? undefined
       );
 
       return { id: batchId, status: "APPROVED" };
@@ -219,11 +220,12 @@ export class DistributionsService {
 
   /** Reject: no stock movement, no ledger entry. */
   static async reject(batchId: string, approverId: string, reason?: string) {
-    return withTransaction(async (session) => {
+    return withOptionalTransaction(async (session) => {
       const db = getDb();
+      const opts = session ? { session } : {};
       const batch = await db.collection("distributionBatches").findOne(
         { _id: toObjectId(batchId) },
-        { session }
+        opts
       );
       if (!batch) throw new NotFoundError("Distribution");
 
@@ -248,7 +250,7 @@ export class DistributionsService {
             updatedAt: new Date(),
           },
         },
-        { session }
+        opts
       );
 
       await AuditService.log(
@@ -260,7 +262,7 @@ export class DistributionsService {
           summary: `Distribution rejected${reason ? `: ${reason}` : ""}`,
           meta: { volunteerId: batch.volunteerId.toString(), reason },
         },
-        session
+        session ?? undefined
       );
 
       return { id: batchId, status: "REJECTED" };

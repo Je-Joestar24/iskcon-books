@@ -4,12 +4,12 @@ import { distributionsApi } from "../services/api";
 
 interface DistributionBatch {
   id: string;
-  volunteer: { name: string };
+  volunteer: { name: string; identifier?: string };
   stockSource: string;
   paymentType: string;
   sessionTotal: number | null;
   createdAt: string;
-  lines: { id: string; quantity: number; unitPrice: number | null; book: { title: string; size: string } }[];
+  lines: { id: string; bookId: string; quantity: number; unitPrice: number | null; bookTitle: string; bookSize: string }[];
 }
 
 const SIZE_COLORS: Record<string, string> = {
@@ -118,10 +118,10 @@ export default function ApprovalsPage() {
                   {batch.lines.map((line) => (
                     <div key={line.id} className="flex items-center justify-between py-1.5 text-sm">
                       <div className="flex items-center gap-2 min-w-0 flex-1">
-                        <span className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${SIZE_COLORS[line.book.size]}`}>
-                          {line.book.size[0]}
+                        <span className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${SIZE_COLORS[line.bookSize] ?? ""}`}>
+                          {line.bookSize?.[0] ?? ""}
                         </span>
-                        <span className="truncate text-gray-700">{line.book.title}</span>
+                        <span className="truncate text-gray-700">{line.bookTitle}</span>
                       </div>
                       <span className="ml-2 font-bold text-primary">x{line.quantity}</span>
                     </div>

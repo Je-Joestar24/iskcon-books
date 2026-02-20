@@ -16,9 +16,7 @@ export function getClient(): MongoClient {
 /**
  * Run a callback inside a MongoDB transaction.
  * Automatically aborts on error, commits on success.
- * NOTE: requires a replica set (MongoDB 4.0+). The docker-compose
- * single-node works if started with --replSet, but for dev simplicity
- * we fall back gracefully if transactions aren't supported.
+ * NOTE: requires a replica set (MongoDB 4.0+).
  */
 export async function withTransaction<T>(
   fn: (session: ClientSession) => Promise<T>
@@ -34,6 +32,30 @@ export async function withTransaction<T>(
     throw err;
   } finally {
     await session.endSession();
+  }
+}
+
+/** Error message when MongoDB is not a replica set (transactions unsupported). */
+const TRANSACTION_UNSUPPORTED =
+  /replica set|transaction numbers|Transaction numbers|this deployment does not support/i;
+
+/**
+ * Run a callback inside a transaction when the deployment supports it (replica set).
+ * If transactions are not supported (e.g. standalone dev MongoDB), runs the same
+ * callback with session undefined so all operations run without a transaction.
+ * Use this when you want approve/reject etc. to work in both dev and production.
+ */
+export async function withOptionalTransaction<T>(
+  fn: (session: ClientSession | undefined) => Promise<T>
+): Promise<T> {
+  try {
+    return await withTransaction((session) => fn(session));
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (TRANSACTION_UNSUPPORTED.test(msg)) {
+      return fn(undefined);
+    }
+    throw err;
   }
 }
 
