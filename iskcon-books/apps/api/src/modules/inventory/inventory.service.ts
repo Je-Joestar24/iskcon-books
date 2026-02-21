@@ -43,6 +43,24 @@ export class InventoryService {
     }));
   }
 
+  /** Get current stock for multiple books. Returns Map<bookId, currentStock>. */
+  static async getStockForBooks(bookIds: string[]): Promise<Map<string, number>> {
+    if (bookIds.length === 0) return new Map();
+    const db = getDb();
+    const ids = bookIds.map((id) => toObjectId(id));
+    const agg = await db
+      .collection("stockMovements")
+      .aggregate([{ $match: { bookId: { $in: ids } } }, { $group: { _id: "$bookId", total: { $sum: "$quantity" } } }])
+      .toArray();
+    const map = new Map<string, number>();
+    for (const idStr of bookIds) {
+      const id = toObjectId(idStr);
+      const row = agg.find((r: { _id: import("mongodb").ObjectId }) => r._id.equals(id));
+      map.set(idStr, row ? row.total : 0);
+    }
+    return map;
+  }
+
   static async getBookStock(bookId: string) {
     const db = getDb();
 

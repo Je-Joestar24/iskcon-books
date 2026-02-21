@@ -2,7 +2,15 @@ import { ObjectId } from "mongodb";
 import { getDb, toObjectId, withOptionalTransaction } from "../../config";
 import { NotFoundError, ForbiddenError, ConflictError, ValidationError } from "../../utils/errors";
 import { AuditService } from "../audit/audit.service";
+import { InventoryService } from "../inventory/inventory.service";
 import type { CreateDistributionInput } from "@iskcon/shared";
+
+const STOCK_ERROR = "Invalid distribution: quantities exceed current inventory stock";
+
+function buildStockErrorMessage(overages: { title: string; requested: number; available: number }[]) {
+  const details = overages.map((o) => `${o.title}: requested ${o.requested}, available ${o.available}`).join("; ");
+  return `${STOCK_ERROR}. ${details}`;
+}
 
 export class DistributionsService {
   /**
@@ -48,6 +56,19 @@ export class DistributionsService {
         bookSize: book.size,
       };
     });
+
+    if (input.stockSource === "TEMPLE") {
+      const stockMap = await InventoryService.getStockForBooks(input.lines.map((l) => l.bookId));
+      const overages: { title: string; requested: number; available: number }[] = [];
+      for (const line of lines) {
+        const bookIdStr = line.bookId.toString();
+        const available = stockMap.get(bookIdStr) ?? 0;
+        if (line.quantity > available) {
+          overages.push({ title: line.bookTitle, requested: line.quantity, available });
+        }
+      }
+      if (overages.length > 0) throw new ValidationError(buildStockErrorMessage(overages));
+    }
 
     const batchDoc = {
       volunteerId: toObjectId(volunteerId),
@@ -104,6 +125,18 @@ export class DistributionsService {
     if (batch.status !== "DRAFT") throw new ConflictError(`Cannot submit distribution with status '${batch.status}'`);
     if (batch.stockSource !== "TEMPLE") throw new ConflictError("Only temple stock distributions need approval");
 
+    const bookIds = batch.lines.map((l: { bookId: ObjectId }) => l.bookId.toString());
+    const stockMap = await InventoryService.getStockForBooks(bookIds);
+    const overages: { title: string; requested: number; available: number }[] = [];
+    for (const line of batch.lines) {
+      const bookIdStr = line.bookId.toString();
+      const available = stockMap.get(bookIdStr) ?? 0;
+      if (line.quantity > available) {
+        overages.push({ title: line.bookTitle, requested: line.quantity, available });
+      }
+    }
+    if (overages.length > 0) throw new ValidationError(buildStockErrorMessage(overages));
+
     await db.collection("distributionBatches").updateOne(
       { _id: toObjectId(batchId) },
       { $set: { status: "PENDING_APPROVAL", updatedAt: new Date() } }
@@ -143,6 +176,18 @@ export class DistributionsService {
       if (batch.status !== "PENDING_APPROVAL") {
         throw new ConflictError(`Cannot approve distribution with status '${batch.status}'`);
       }
+
+      const bookIds = batch.lines.map((l: { bookId: ObjectId }) => l.bookId.toString());
+      const stockMap = await InventoryService.getStockForBooks(bookIds);
+      const overages: { title: string; requested: number; available: number }[] = [];
+      for (const line of batch.lines) {
+        const bookIdStr = line.bookId.toString();
+        const available = stockMap.get(bookIdStr) ?? 0;
+        if (line.quantity > available) {
+          overages.push({ title: line.bookTitle, requested: line.quantity, available });
+        }
+      }
+      if (overages.length > 0) throw new ValidationError(buildStockErrorMessage(overages));
 
       // 1. Update status
       await db.collection("distributionBatches").updateOne(
