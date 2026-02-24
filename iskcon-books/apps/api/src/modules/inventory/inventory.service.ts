@@ -43,6 +43,132 @@ export class InventoryService {
     }));
   }
 
+  /** Global inventory counts (all active books). */
+  static async getSummary(): Promise<{
+    totalStock: number;
+    outOfStock: number;
+    lowStock: number;
+  }> {
+    const db = getDb();
+    const pipeline = [
+      {
+        $lookup: {
+          from: "stockMovements",
+          localField: "_id",
+          foreignField: "bookId",
+          as: "movements",
+        },
+      },
+      { $match: { isActive: true } },
+      {
+        $project: {
+          currentStock: {
+            $reduce: {
+              input: "$movements",
+              initialValue: 0,
+              in: { $add: ["$$value", "$$this.quantity"] },
+            },
+          },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          totalStock: { $sum: "$currentStock" },
+          outOfStock: { $sum: { $cond: [{ $lte: ["$currentStock", 0] }, 1, 0] } },
+          lowStock: {
+            $sum: {
+              $cond: [
+                { $and: [{ $gt: ["$currentStock", 0] }, { $lte: ["$currentStock", 10] }] },
+                1,
+                0,
+              ] },
+            },
+        },
+      },
+    ];
+    const result = await db.collection("books").aggregate(pipeline).toArray();
+    const row = result[0];
+    return {
+      totalStock: row?.totalStock ?? 0,
+      outOfStock: row?.outOfStock ?? 0,
+      lowStock: row?.lowStock ?? 0,
+    };
+  }
+
+  /** Paginated list with optional search. Limit default 10. */
+  static async getCurrentStockPaginated(
+    page: number = 1,
+    limit: number = 10,
+    search?: string
+  ): Promise<{
+    items: Array<{ bookId: string; bookTitle: string; bookSize: string; currentStock: number }>;
+    total: number;
+    totalPages: number;
+  }> {
+    const db = getDb();
+
+    const basePipeline: object[] = [
+      {
+        $lookup: {
+          from: "stockMovements",
+          localField: "_id",
+          foreignField: "bookId",
+          as: "movements",
+        },
+      },
+      { $match: { isActive: true } },
+      {
+        $project: {
+          bookId: "$_id",
+          bookTitle: "$title",
+          bookSize: "$size",
+          sortOrder: 1,
+          currentStock: {
+            $reduce: {
+              input: "$movements",
+              initialValue: 0,
+              in: { $add: ["$$value", "$$this.quantity"] },
+            },
+          },
+        },
+      },
+    ];
+
+    const searchFilter =
+      search && search.trim()
+        ? { bookTitle: { $regex: search.trim(), $options: "i" } }
+        : null;
+
+    const facetPipeline: object[] = [
+      ...basePipeline,
+      ...(searchFilter ? [{ $match: searchFilter }] : []),
+      {
+        $facet: {
+          count: [{ $count: "total" }],
+          data: [
+            { $sort: { sortOrder: 1 } },
+            { $skip: (page - 1) * limit },
+            { $limit: limit },
+          ],
+        },
+      },
+    ];
+
+    const result = await db.collection("books").aggregate(facetPipeline).toArray();
+    const facet = result[0] || {};
+    const total = facet.count?.[0]?.total ?? 0;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const items = (facet.data || []).map((r: { bookId: { toString: () => string }; bookTitle: string; bookSize: string; currentStock: number }) => ({
+      bookId: r.bookId.toString(),
+      bookTitle: r.bookTitle,
+      bookSize: r.bookSize,
+      currentStock: r.currentStock,
+    }));
+
+    return { items, total, totalPages };
+  }
+
   /** Get current stock for multiple books. Returns Map<bookId, currentStock>. */
   static async getStockForBooks(bookIds: string[]): Promise<Map<string, number>> {
     if (bookIds.length === 0) return new Map();
@@ -55,7 +181,7 @@ export class InventoryService {
     const map = new Map<string, number>();
     for (const idStr of bookIds) {
       const id = toObjectId(idStr);
-      const row = agg.find((r: { _id: import("mongodb").ObjectId }) => r._id.equals(id));
+      const row = agg.find((r) => (r as { _id: import("mongodb").ObjectId })._id.equals(id));
       map.set(idStr, row ? row.total : 0);
     }
     return map;

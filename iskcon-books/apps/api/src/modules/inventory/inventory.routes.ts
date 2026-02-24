@@ -12,7 +12,15 @@ router.get(
 );
 
 router.get(
-  "/:bookId",
+  "/summary",
+  authenticate,
+  authorize("COORDINATOR", "ADMIN", "SUPER_ADMIN"),
+  InventoryController.getSummary
+);
+
+// Must use a pattern so "summary" and other non-ObjectIds are not matched (avoids ObjectId error)
+router.get(
+  "/:bookId([0-9a-fA-F]{24})",
   authenticate,
   authorize("COORDINATOR", "ADMIN", "SUPER_ADMIN"),
   InventoryController.getBookStock

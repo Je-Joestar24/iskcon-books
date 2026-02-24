@@ -86,11 +86,21 @@ export const authApi = {
 };
 
 /* ─── Books ─── */
+export const DEFAULT_BOOKS_PAGE_SIZE = 10;
+
 export const booksApi = {
-  list: (params?: Record<string, string>) => {
-    const qs = params ? "?" + new URLSearchParams(params).toString() : "";
+  list: (params?: Record<string, string | number>) => {
+    const normalized = params
+      ? Object.fromEntries(
+          Object.entries(params).map(([k, v]) => [k, String(v)])
+        )
+      : {};
+    const qs = Object.keys(normalized).length
+      ? "?" + new URLSearchParams(normalized).toString()
+      : "";
     return apiFetch<PaginatedResponse<any>>(`/books${qs}`);
   },
+  defaultPageSize: DEFAULT_BOOKS_PAGE_SIZE,
   getById: (id: string) => apiFetch<ApiResponse<any>>(`/books/${id}`),
   create: (data: any) =>
     apiFetch<ApiResponse<any>>("/books", { method: "POST", body: JSON.stringify(data) }),
@@ -121,8 +131,32 @@ export const distributionsApi = {
 };
 
 /* ─── Inventory ─── */
+export const INVENTORY_PAGE_LIMIT = 10;
+
+export interface InventoryListResponse {
+  success: boolean;
+  data: Array<{ bookId: string; bookTitle: string; bookSize: string; currentStock: number }>;
+  pagination: { page: number; limit: number; total: number; totalPages: number };
+}
+
+export interface InventorySummary {
+  totalStock: number;
+  outOfStock: number;
+  lowStock: number;
+}
+
 export const inventoryApi = {
-  list: () => apiFetch<ApiResponse<any[]>>("/inventory"),
+  list: (params: { page: number; limit: number; search?: string }) => {
+    const normalized: Record<string, string> = {
+      page: String(params.page),
+      limit: String(params.limit),
+    };
+    if (params.search != null && params.search !== "") normalized.search = params.search;
+    const qs = "?" + new URLSearchParams(normalized).toString();
+    return apiFetch<InventoryListResponse>(`/inventory${qs}`);
+  },
+  getSummary: () =>
+    apiFetch<ApiResponse<InventorySummary>>("/inventory/summary"),
   getBookStock: (bookId: string) => apiFetch<ApiResponse<any>>(`/inventory/${bookId}`),
   adjust: (bookId: string, quantity: number, notes: string) =>
     apiFetch<ApiResponse<any>>("/inventory/adjust", {
