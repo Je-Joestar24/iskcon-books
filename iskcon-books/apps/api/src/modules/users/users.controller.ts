@@ -20,7 +20,35 @@ export class UsersController {
 
   static async getById(req: Request, res: Response, next: NextFunction) {
     try {
-      const user = await UsersService.findById(req.params.id);
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      if (!id || !/^[0-9a-fA-F]{24}$/.test(id)) {
+        res.status(400).json({ success: false, error: "Invalid user ID" });
+        return;
+      }
+      const user = await UsersService.findById(id);
+      res.json({ success: true, data: user });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async create(req: Request, res: Response, next: NextFunction) {
+    try {
+      const user = await UsersService.create(req.body, req.user!.id);
+      res.status(201).json({ success: true, data: user });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async update(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      if (!id || !/^[0-9a-fA-F]{24}$/.test(id)) {
+        res.status(400).json({ success: false, error: "Invalid user ID" });
+        return;
+      }
+      const user = await UsersService.updateDetails(id, req.body, req.user!.id);
       res.json({ success: true, data: user });
     } catch (error) {
       next(error);
@@ -29,8 +57,13 @@ export class UsersController {
 
   static async updateRole(req: Request, res: Response, next: NextFunction) {
     try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      if (!id || !/^[0-9a-fA-F]{24}$/.test(id)) {
+        res.status(400).json({ success: false, error: "Invalid user ID" });
+        return;
+      }
       const updated = await UsersService.updateRole(
-        req.params.id,
+        id,
         req.body.role,
         req.user!.id,
         req.user!.role
@@ -47,8 +80,13 @@ export class UsersController {
     next: NextFunction
   ) {
     try {
+      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      if (!id || !/^[0-9a-fA-F]{24}$/.test(id)) {
+        res.status(400).json({ success: false, error: "Invalid user ID" });
+        return;
+      }
       const updated = await UsersService.updateStatus(
-        req.params.id,
+        id,
         req.body.status,
         req.user!.id
       );

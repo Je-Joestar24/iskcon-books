@@ -197,11 +197,44 @@ export const auditApi = {
 };
 
 /* ─── Users ─── */
+export const USERS_PAGE_LIMIT = 10;
+
+export interface UserListItem {
+  id: string;
+  identifier: string;
+  name: string;
+  role: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface UserDetail extends UserListItem {
+  updatedAt?: string;
+}
+
 export const usersApi = {
-  list: (params?: Record<string, string>) => {
-    const qs = params ? "?" + new URLSearchParams(params).toString() : "";
-    return apiFetch<PaginatedResponse<any>>(`/users${qs}`);
+  list: (params?: Record<string, string | number>) => {
+    const normalized: Record<string, string> = {};
+    if (params) {
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== "") normalized[k] = String(v);
+      });
+    }
+    const qs = Object.keys(normalized).length ? "?" + new URLSearchParams(normalized).toString() : "";
+    return apiFetch<PaginatedResponse<UserListItem>>(`/users${qs}`);
   },
+  getById: (id: string) =>
+    apiFetch<ApiResponse<UserDetail>>(`/users/${id}`),
+  create: (data: { identifier: string; password: string; name: string; role?: string; status?: string }) =>
+    apiFetch<ApiResponse<UserDetail>>("/users", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  update: (id: string, data: { name?: string; identifier?: string }) =>
+    apiFetch<ApiResponse<UserDetail>>(`/users/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    }),
   updateRole: (id: string, role: string) =>
     apiFetch<ApiResponse<any>>(`/users/${id}/role`, { method: "PATCH", body: JSON.stringify({ role }) }),
   updateStatus: (id: string, status: string) =>

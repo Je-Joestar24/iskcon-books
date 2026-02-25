@@ -1,6 +1,10 @@
+import bcrypt from "bcryptjs";
 import { getDb, toObjectId } from "../../config";
-import { NotFoundError, ForbiddenError } from "../../utils/errors";
+import { NotFoundError, ForbiddenError, ConflictError } from "../../utils/errors";
 import { AuditService } from "../audit/audit.service";
+import type { CreateUserInput, UpdateUserInput } from "./users.schema";
+
+const BCRYPT_ROUNDS = 12;
 
 export class UsersService {
   static async findMany(options: { page?: number; limit?: number; role?: string; status?: string; search?: string }) {
@@ -56,7 +60,85 @@ export class UsersService {
       role: user.role,
       status: user.status,
       createdAt: user.createdAt,
+      updatedAt: user.updatedAt,
     };
+  }
+
+  static async create(input: CreateUserInput, actorId: string) {
+    const db = getDb();
+    const usersCol = db.collection("users");
+
+    const existing = await usersCol.findOne({ identifier: input.identifier });
+    if (existing) throw new ConflictError("Identifier already taken");
+
+    const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
+    const now = new Date();
+
+    const result = await usersCol.insertOne({
+      identifier: input.identifier,
+      passwordHash,
+      name: input.name,
+      role: input.role,
+      status: input.status,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const userId = result.insertedId.toString();
+
+    await AuditService.log({
+      actorId,
+      action: "USER_CREATED",
+      entityType: "User",
+      entityId: userId,
+      summary: `User created: ${input.name} (${input.identifier}) with role ${input.role}`,
+      meta: { role: input.role, status: input.status },
+    });
+
+    return {
+      id: userId,
+      identifier: input.identifier,
+      name: input.name,
+      role: input.role,
+      status: input.status,
+      createdAt: now,
+    };
+  }
+
+  static async updateDetails(userId: string, input: UpdateUserInput, actorId: string) {
+    const db = getDb();
+    const user = await db.collection("users").findOne({ _id: toObjectId(userId) });
+    if (!user) throw new NotFoundError("User");
+
+    const updates: Record<string, unknown> = { updatedAt: new Date() };
+    if (input.name !== undefined) updates.name = input.name;
+    if (input.identifier !== undefined) {
+      if (input.identifier !== user.identifier) {
+        const existing = await db.collection("users").findOne({ identifier: input.identifier });
+        if (existing) throw new ConflictError("Identifier already taken");
+        updates.identifier = input.identifier;
+      }
+    }
+
+    if (Object.keys(updates).length <= 1) {
+      return this.findById(userId);
+    }
+
+    await db.collection("users").updateOne(
+      { _id: toObjectId(userId) },
+      { $set: updates }
+    );
+
+    await AuditService.log({
+      actorId,
+      action: "USER_UPDATED",
+      entityType: "User",
+      entityId: userId,
+      summary: `User details updated: ${user.name}`,
+      meta: input,
+    });
+
+    return this.findById(userId);
   }
 
   static async updateRole(userId: string, newRole: string, actorId: string, actorRole: string) {
