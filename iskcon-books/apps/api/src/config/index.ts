@@ -6,6 +6,7 @@ export {
   withOptionalTransaction,
   connectDatabase,
   disconnectDatabase,
+  setDbForTesting,
   toObjectId,
   ObjectId,
 } from "./database";

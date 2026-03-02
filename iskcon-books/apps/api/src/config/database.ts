@@ -1,10 +1,20 @@
 import { MongoClient, Db, ClientSession, ObjectId } from "mongodb";
 
-let client: MongoClient;
-let db: Db;
+let client: MongoClient | undefined;
+let db: Db | undefined;
+
+/**
+ * Test-only: inject a db (and optional client) so getDb() returns it.
+ * Use when tests use their own MongoClient. Pass null to clear.
+ */
+export function setDbForTesting(dbInstance: Db | null, clientInstance?: MongoClient | null): void {
+  db = dbInstance ?? undefined;
+  client = (clientInstance ?? client) ?? undefined;
+  if (dbInstance == null) client = undefined;
+}
 
 export function getDb(): Db {
-  if (!db) throw new Error("Database not connected. Call connectDatabase() first.");
+  if (!db) throw new Error("Database not connected. Call connectDatabase() or setDbForTesting() first.");
   return db;
 }
 
@@ -21,7 +31,9 @@ export function getClient(): MongoClient {
 export async function withTransaction<T>(
   fn: (session: ClientSession) => Promise<T>
 ): Promise<T> {
-  const session = client.startSession();
+  const c = client;
+  if (!c) throw new Error("Database not connected.");
+  const session = c.startSession();
   try {
     session.startTransaction();
     const result = await fn(session);
@@ -73,7 +85,16 @@ export async function connectDatabase(): Promise<void> {
 }
 
 export async function disconnectDatabase(): Promise<void> {
-  if (client) await client.close();
+  if (client) {
+    try {
+      await client.close();
+    } catch (err: unknown) {
+      const name = err && typeof err === "object" && "name" in err ? (err as Error).name : "";
+      if (name !== "MongoTopologyClosedError") throw err;
+    }
+    client = undefined;
+    db = undefined;
+  }
 }
 
 /** Helper to create a new ObjectId or convert string to ObjectId. */

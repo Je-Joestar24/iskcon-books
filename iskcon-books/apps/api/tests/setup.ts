@@ -11,8 +11,9 @@ process.env.NODE_ENV = "test";
 process.env.API_PORT = "3001";
 
 beforeAll(async () => {
-  // Migration (indexes) is expected to be run before tests (npm run db:migrate)
+  // DB connection is per-test-file (e.g. auth.test.ts uses setDbForTesting).
 });
+
 
 afterAll(async () => {
   const { disconnectDatabase } = await import("../src/config/database");
