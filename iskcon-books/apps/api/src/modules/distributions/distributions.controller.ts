@@ -55,13 +55,15 @@ export class DistributionsController {
     try {
       const { page, limit, status, stockSource } = req.query;
       const isVolunteer = req.user!.role === "VOLUNTEER";
+      const pageNum = page ? parseInt(String(page), 10) : undefined;
+      const limitNum = limit ? parseInt(String(limit), 10) : undefined;
 
       const result = await DistributionsService.findMany({
-        page: page ? parseInt(page as string, 10) : undefined,
-        limit: limit ? parseInt(limit as string, 10) : undefined,
+        page: pageNum !== undefined && !Number.isNaN(pageNum) ? pageNum : undefined,
+        limit: limitNum !== undefined && !Number.isNaN(limitNum) ? limitNum : undefined,
         volunteerId: isVolunteer ? req.user!.id : undefined,
-        status: status as string,
-        stockSource: stockSource as string,
+        status: (status as string) || undefined,
+        stockSource: (stockSource as string) || undefined,
       });
       res.json({ success: true, ...result });
     } catch (error) {
