@@ -13,10 +13,10 @@ export interface BookLine {
   quantity: number;
 }
 
-const SIZE_BADGES: Record<string, string> = {
-  SMALL: "bg-emerald-100 text-emerald-800",
-  MEDIUM: "bg-amber-100 text-amber-800",
-  LARGE: "bg-sky-100 text-sky-800",
+const SIZE_BADGE_CLASS: Record<string, string> = {
+  SMALL: "bg-primary/10 text-primary ring-1 ring-primary/15",
+  MEDIUM: "bg-primary/5 text-gray-700 ring-1 ring-gray-200/80",
+  LARGE: "bg-gray-100 text-gray-600 ring-1 ring-gray-200/80",
 };
 
 interface DistributeTableProps {
@@ -34,97 +34,96 @@ export function DistributeTable({
   onAdd,
   onUpdateQuantity,
 }: DistributeTableProps) {
-  if (loading) {
-    return (
-      <div
-        className="flex flex-col items-center justify-center gap-3 py-16"
-        role="status"
-        aria-label="Loading books"
-      >
-        <div className="h-10 w-10 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-        <p className="text-sm text-slate-500">Loading books…</p>
-      </div>
-    );
-  }
-
-  if (books.length === 0) {
-    return (
-      <div className="py-16 text-center" role="status">
-        <p className="text-slate-500">No books found. Try a different search.</p>
-      </div>
-    );
-  }
-
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[320px] border-collapse" role="table" aria-label="Books to distribute">
+    <div className="overflow-x-auto">
+      {loading ? (
+        <div
+          className="flex flex-col items-center justify-center gap-3 py-16"
+          role="status"
+          aria-label="Loading books"
+        >
+          <div className="h-10 w-10 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          <p className="text-sm text-gray-500">Loading books…</p>
+        </div>
+      ) : books.length === 0 ? (
+        <div className="py-16 text-center" role="status">
+          <p className="text-sm text-gray-500">No books found.</p>
+          <p className="mt-1 text-xs text-gray-400">Try a different search.</p>
+        </div>
+      ) : (
+        <table
+          className="min-w-full border-collapse"
+          role="table"
+          aria-label="Books to distribute"
+        >
           <thead>
-            <tr className="border-b border-slate-200 bg-slate-50/80">
+            <tr className="border-b border-gray-200/80 bg-gray-50/50">
               <th
                 scope="col"
-                className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-600"
+                className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-600"
               >
                 Book
               </th>
               <th
                 scope="col"
-                className="hidden px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-600 sm:table-cell"
+                className="hidden px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-gray-600 sm:table-cell"
               >
                 Size
               </th>
               <th
                 scope="col"
-                className="hidden px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-slate-600 md:table-cell"
+                className="hidden px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-gray-600 md:table-cell"
               >
                 Price
               </th>
               <th
                 scope="col"
-                className="w-[120px] px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-slate-600"
+                className="w-[140px] px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-gray-600"
               >
                 Qty
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="divide-y divide-gray-100">
             {books.map((book) => {
               const line = lines.find((l) => l.bookId === book.id);
               const qty = line?.quantity ?? 0;
-              const badgeClass = SIZE_BADGES[book.size] ?? "bg-slate-100 text-slate-700";
+              const badgeClass =
+                SIZE_BADGE_CLASS[book.size] ??
+                "bg-gray-100 text-gray-600 ring-1 ring-gray-200/80";
 
               return (
                 <tr
                   key={book.id}
                   className={`transition-colors ${
-                    qty > 0 ? "bg-primary/5" : "hover:bg-slate-50/80"
+                    qty > 0 ? "bg-primary/5" : "hover:bg-gray-50/80"
                   }`}
                 >
                   <td className="px-4 py-3">
-                    <p className="font-medium text-slate-900">{book.title}</p>
+                    <p className="font-medium text-gray-900">{book.title}</p>
                     {book.author && (
-                      <p className="mt-0.5 text-xs text-slate-500">{book.author}</p>
+                      <p className="mt-0.5 text-xs text-gray-500">{book.author}</p>
                     )}
                     <span
-                      className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold sm:hidden ${badgeClass}`}
+                      className={`mt-1 inline-flex rounded-md px-2 py-0.5 text-[10px] font-semibold sm:hidden ${badgeClass}`}
                     >
                       {book.size}
                     </span>
                   </td>
                   <td className="hidden px-4 py-3 sm:table-cell">
                     <span
-                      className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${badgeClass}`}
+                      className={`inline-flex rounded-md px-2.5 py-0.5 text-xs font-semibold ${badgeClass}`}
                     >
                       {book.size}
                     </span>
                   </td>
                   <td className="hidden px-4 py-3 text-right md:table-cell">
                     {book.currentPrice != null ? (
-                      <span className="text-sm font-medium text-slate-700">
+                      <span className="text-sm font-medium text-gray-700">
                         ${book.currentPrice.toFixed(2)}
                       </span>
                     ) : (
-                      <span className="text-sm text-slate-400">—</span>
+                      <span className="text-sm text-gray-400">—</span>
                     )}
                   </td>
                   <td className="px-4 py-3">
@@ -133,15 +132,13 @@ export function DistributeTable({
                         type="button"
                         onClick={() => onUpdateQuantity(book.id, -1)}
                         disabled={qty === 0}
-                        className="flex h-9 w-9 items-center justify-center rounded-full text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200/80 bg-white text-gray-500 transition hover:bg-gray-100 hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-primary/30"
                         aria-label={`Decrease quantity for ${book.title}`}
                       >
                         <Minus size={18} aria-hidden />
                       </button>
                       <span
-                        className={`min-w-8 text-center text-sm font-bold tabular-nums ${
-                          qty > 0 ? "text-primary" : "text-slate-300"
-                        }`}
+                        className="min-w-8 text-center text-sm font-bold tabular-nums text-gray-900"
                         aria-live="polite"
                       >
                         {qty}
@@ -149,7 +146,7 @@ export function DistributeTable({
                       <button
                         type="button"
                         onClick={() => onAdd(book)}
-                        className="flex h-9 w-9 items-center justify-center rounded-full text-slate-500 transition hover:bg-primary/15 hover:text-primary"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-primary/30 bg-primary/10 text-primary transition hover:bg-primary/20 focus:outline-none focus:ring-2 focus:ring-primary/40"
                         aria-label={`Add one ${book.title}`}
                       >
                         <Plus size={18} aria-hidden />
@@ -161,7 +158,7 @@ export function DistributeTable({
             })}
           </tbody>
         </table>
-      </div>
+      )}
     </div>
   );
 }

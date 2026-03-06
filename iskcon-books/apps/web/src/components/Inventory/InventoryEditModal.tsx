@@ -1,12 +1,6 @@
 import { useState } from "react";
 import { X } from "lucide-react";
-
-export interface InventoryItem {
-  bookId: string;
-  bookTitle: string;
-  bookSize: string;
-  currentStock: number;
-}
+import type { InventoryItem } from "../../types/inventory";
 
 interface InventoryEditModalProps {
   isOpen: boolean;
