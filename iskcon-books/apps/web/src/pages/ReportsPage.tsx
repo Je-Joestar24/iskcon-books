@@ -1,24 +1,32 @@
-import { useState, useEffect, useCallback } from "react";
-import { BarChart3 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import { reportsApi } from "../services/api";
-
-interface PeriodData {
-  bySize: { SMALL: number; MEDIUM: number; LARGE: number; total: number };
-  bySource: { TEMPLE: number; PERSONAL: number };
-  byPayment: { FREE: number; PAID: number };
-}
+import type { ReportsSummary } from "../types/reports";
+import { ReportsHeader } from "../components/reports/ReportsHeader";
+import { ReportsSectionCard } from "../components/reports/ReportsSectionCard";
+import { ReportsPeriodKpiCard } from "../components/reports/ReportsPeriodKpiCard";
+import { ReportsBreakdownBlock } from "../components/reports/ReportsBreakdownBlock";
+import { ReportsComparisonTable } from "../components/reports/ReportsComparisonTable";
+import { ReportsInsights } from "../components/reports/ReportsInsights";
 
 export default function ReportsPage() {
-  const [report, setReport] = useState<{ yesterday: PeriodData; last7Days: PeriodData; last30Days: PeriodData } | null>(null);
+  const [report, setReport] = useState<ReportsSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
+
+  const nf = useMemo(() => new Intl.NumberFormat(undefined), []);
+  const formatNumber = useCallback((n: number) => nf.format(Math.max(0, n)), [nf]);
 
   const load = useCallback(async () => {
     try {
       setLoading(true);
+      setError(null);
       const res = await reportsApi.summary();
-      setReport(res.data);
+      setReport(res.data ?? null);
+      setLastUpdatedAt(new Date());
     } catch (err: any) {
-      alert(err.message);
+      setError(err instanceof Error ? err.message : "Failed to load reports");
     } finally {
       setLoading(false);
     }
@@ -26,64 +34,149 @@ export default function ReportsPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  const periods = useMemo(
+    () =>
+      report
+        ? [
+            { key: "yesterday" as const, label: "Yesterday", data: report.yesterday },
+            { key: "last7Days" as const, label: "Last 7 Days", data: report.last7Days },
+            { key: "last30Days" as const, label: "Last 30 Days", data: report.last30Days },
+          ]
+        : [],
+    [report]
+  );
+
+  const insights = useMemo(() => {
+    if (!report) return { topSizeLabel: "—", templeShare: 0, paidShare: 0 };
+
+    const pickTop = (entries: Array<[string, number]>) =>
+      entries.sort((a, b) => b[1] - a[1])[0] ?? ["—", 0];
+
+    const last30 = report.last30Days;
+    const total = Math.max(0, last30.bySize.total);
+    const [topSizeLabel] = pickTop([
+      ["Small", last30.bySize.SMALL],
+      ["Medium", last30.bySize.MEDIUM],
+      ["Large", last30.bySize.LARGE],
+    ]);
+    const templeShare = total > 0 ? Math.round((last30.bySource.TEMPLE / total) * 100) : 0;
+    const paidShare = total > 0 ? Math.round((last30.byPayment.PAID / total) * 100) : 0;
+
+    return { topSizeLabel, templeShare, paidShare };
+  }, [report]);
+
   if (loading) {
-    return <div className="flex h-64 items-center justify-center"><div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" /></div>;
+    return (
+      <div className="min-h-0 p-4 sm:p-6">
+        <div className="flex min-h-[280px] items-center justify-center rounded-xl border border-gray-200/80 bg-white">
+          <div
+            className="h-9 w-9 animate-spin rounded-full border-2 border-primary border-t-transparent"
+            role="status"
+            aria-label="Loading"
+          />
+        </div>
+      </div>
+    );
   }
 
-  if (!report) return <div className="p-8 text-center text-gray-400">No report data</div>;
-
-  return (
-    <div className="p-4">
-      <h1 className="mb-4 text-xl font-bold text-gray-900 md:text-2xl">Distribution Reports</h1>
-      <div className="grid gap-4 md:grid-cols-3">
-        <PeriodCard title="Yesterday" data={report.yesterday} />
-        <PeriodCard title="Last 7 Days" data={report.last7Days} />
-        <PeriodCard title="Last 30 Days" data={report.last30Days} />
-      </div>
-    </div>
-  );
-}
-
-function PeriodCard({ title, data }: { title: string; data: PeriodData }) {
-  return (
-    <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-gray-200">
-      <h3 className="mb-1 text-center text-sm font-semibold text-gray-500">{title}</h3>
-      <p className="text-center text-4xl font-bold text-primary">{data.bySize.total}</p>
-      <p className="mb-4 text-center text-xs text-gray-400">total books distributed</p>
-
-      <div className="mb-3 border-t border-gray-100 pt-3">
-        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">By Size</p>
-        <div className="grid grid-cols-3 gap-2 text-center">
-          <StatBadge label="Small" value={data.bySize.SMALL} color="text-green-600 bg-green-50" />
-          <StatBadge label="Medium" value={data.bySize.MEDIUM} color="text-amber-600 bg-amber-50" />
-          <StatBadge label="Large" value={data.bySize.LARGE} color="text-blue-600 bg-blue-50" />
+  if (error) {
+    return (
+      <div className="min-h-0 p-4 sm:p-6">
+        <div className="rounded-xl border border-gray-200/80 bg-white p-6 shadow-sm">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-sm font-semibold text-gray-900">Couldn’t load reports</p>
+              <p className="mt-1 text-sm text-gray-600">{error}</p>
+            </div>
+            <button
+              type="button"
+              onClick={load}
+              className="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-gray-800 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-primary/30"
+            >
+              <RefreshCw size={16} aria-hidden="true" />
+              Retry
+            </button>
+          </div>
         </div>
       </div>
+    );
+  }
 
-      <div className="mb-3 border-t border-gray-100 pt-3">
-        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">By Source</p>
-        <div className="grid grid-cols-2 gap-2 text-center">
-          <StatBadge label="Temple" value={data.bySource.TEMPLE} color="text-primary bg-red-50" />
-          <StatBadge label="Personal" value={data.bySource.PERSONAL} color="text-gray-600 bg-gray-100" />
+  if (!report) {
+    return (
+      <div className="min-h-0 p-4 sm:p-6">
+        <div className="flex min-h-[280px] flex-col items-center justify-center rounded-xl border border-gray-200/80 bg-white py-16 text-center shadow-sm">
+          <p className="text-sm text-gray-600">No report data available.</p>
+          <button
+            type="button"
+            onClick={load}
+            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-primary-dark focus:outline-none focus:ring-2 focus:ring-primary/40"
+          >
+            <RefreshCw size={16} aria-hidden="true" />
+            Refresh
+          </button>
         </div>
       </div>
+    );
+  }
 
-      <div className="border-t border-gray-100 pt-3">
-        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">By Payment</p>
-        <div className="grid grid-cols-2 gap-2 text-center">
-          <StatBadge label="Free" value={data.byPayment.FREE} color="text-purple-600 bg-purple-50" />
-          <StatBadge label="Paid" value={data.byPayment.PAID} color="text-secondary-dark bg-amber-50" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function StatBadge({ label, value, color }: { label: string; value: number; color: string }) {
   return (
-    <div className={`rounded-lg p-2 ${color}`}>
-      <p className="text-lg font-bold">{value}</p>
-      <p className="text-[10px] opacity-70">{label}</p>
+    <div className="min-h-0 bg-gray-50/40 p-4 sm:p-6">
+      <ReportsHeader lastUpdatedAt={lastUpdatedAt} onRefresh={load} refreshDisabled={loading} />
+
+      <section aria-label="Key performance indicators" className="grid gap-4 lg:grid-cols-3">
+        {periods.map((p) => (
+          <ReportsPeriodKpiCard
+            key={p.key}
+            title={p.label}
+            data={p.data}
+            formatNumber={formatNumber}
+          />
+        ))}
+      </section>
+
+      <div className="mt-4 grid gap-4 lg:mt-6 lg:grid-cols-12">
+        <ReportsSectionCard className="lg:col-span-7" title="Composition" subtitle="Breakdown by size, source, and payment (last 30 days).">
+          <div className="space-y-5">
+            <ReportsBreakdownBlock
+              title="By size"
+              total={report.last30Days.bySize.total}
+              rows={[
+                { label: "Small", value: report.last30Days.bySize.SMALL, tone: "primary" },
+                { label: "Medium", value: report.last30Days.bySize.MEDIUM, tone: "muted" },
+                { label: "Large", value: report.last30Days.bySize.LARGE, tone: "muted2" },
+              ]}
+              formatNumber={formatNumber}
+            />
+            <ReportsBreakdownBlock
+              title="By source"
+              total={report.last30Days.bySize.total}
+              rows={[
+                { label: "Temple", value: report.last30Days.bySource.TEMPLE, tone: "primary" },
+                { label: "Personal", value: report.last30Days.bySource.PERSONAL, tone: "muted" },
+              ]}
+              formatNumber={formatNumber}
+            />
+            <ReportsBreakdownBlock
+              title="By payment"
+              total={report.last30Days.bySize.total}
+              rows={[
+                { label: "Paid", value: report.last30Days.byPayment.PAID, tone: "primary" },
+                { label: "Free", value: report.last30Days.byPayment.FREE, tone: "muted" },
+              ]}
+              formatNumber={formatNumber}
+            />
+          </div>
+        </ReportsSectionCard>
+
+        <ReportsSectionCard className="lg:col-span-5" title="Comparison table" subtitle="Same metrics across periods.">
+          <ReportsComparisonTable report={report} formatNumber={formatNumber} />
+        </ReportsSectionCard>
+
+        <ReportsSectionCard className="lg:col-span-12" title="Insights" subtitle="Quick signals to support decisions.">
+          <ReportsInsights insights={insights} />
+        </ReportsSectionCard>
+      </div>
     </div>
   );
 }

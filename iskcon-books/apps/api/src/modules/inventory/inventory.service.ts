@@ -1,5 +1,6 @@
 import { getDb, toObjectId } from "../../config";
 import { AuditService } from "../audit/audit.service";
+import { ValidationError } from "../../utils/errors";
 
 export class InventoryService {
   /** Current stock levels derived from SUM of stockMovements. */
@@ -172,6 +173,9 @@ export class InventoryService {
   /** Get current stock for multiple books. Returns Map<bookId, currentStock>. */
   static async getStockForBooks(bookIds: string[]): Promise<Map<string, number>> {
     if (bookIds.length === 0) return new Map();
+    for (const id of bookIds) {
+      if (!isValidObjectId(id)) throw new ValidationError("Invalid book ID");
+    }
     const db = getDb();
     const ids = bookIds.map((id) => toObjectId(id));
     const agg = await db
@@ -188,6 +192,7 @@ export class InventoryService {
   }
 
   static async getBookStock(bookId: string) {
+    if (!isValidObjectId(bookId)) throw new ValidationError("Invalid book ID");
     const db = getDb();
 
     // Aggregate total stock
@@ -237,6 +242,14 @@ export class InventoryService {
   }
 
   static async adjust(bookId: string, quantity: number, notes: string, actorId: string) {
+    if (!isValidObjectId(bookId)) throw new ValidationError("Invalid book ID");
+    if (!isValidObjectId(actorId)) throw new ValidationError("Invalid actor ID");
+    if (!Number.isFinite(quantity)) throw new ValidationError("Quantity must be a number");
+    if (!Number.isInteger(quantity)) throw new ValidationError("Quantity must be an integer");
+    if (quantity === 0) throw new ValidationError("Quantity must not be zero");
+    const safeNotes = typeof notes === "string" ? notes.trim() : "";
+    if (!safeNotes) throw new ValidationError("Notes are required");
+    if (safeNotes.length > 500) throw new ValidationError("Notes must be 500 characters or less");
     const db = getDb();
     const now = new Date();
 
@@ -247,7 +260,7 @@ export class InventoryService {
       referenceType: "manual_adjustment",
       referenceId: null,
       performedById: toObjectId(actorId),
-      notes,
+      notes: safeNotes,
       createdAt: now,
     });
 
@@ -258,8 +271,8 @@ export class InventoryService {
       action: "INVENTORY_ADJUSTED",
       entityType: "StockMovement",
       entityId: movementId,
-      summary: `Inventory adjusted by ${quantity} for book ${bookId}: ${notes}`,
-      meta: { bookId, quantity, notes },
+      summary: `Inventory adjusted by ${quantity} for book ${bookId}: ${safeNotes}`,
+      meta: { bookId, quantity, notes: safeNotes },
     });
 
     return {
@@ -267,8 +280,12 @@ export class InventoryService {
       bookId,
       movementType: "ADJUSTMENT",
       quantity,
-      notes,
+      notes: safeNotes,
       createdAt: now,
     };
   }
+}
+
+function isValidObjectId(id: string): boolean {
+  return /^[0-9a-fA-F]{24}$/.test(id);
 }

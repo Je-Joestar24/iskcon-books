@@ -1,4 +1,5 @@
 import type { ApiResponse, PaginatedResponse, AuthUser } from "@iskcon/shared";
+import type { ReportsSummary } from "../types/reports";
 
 const API_URL = "/api";
 
@@ -182,7 +183,7 @@ export const ledgerApi = {
 
 /* ─── Reports ─── */
 export const reportsApi = {
-  summary: () => apiFetch<ApiResponse<any>>("/reports/summary"),
+  summary: () => apiFetch<ApiResponse<ReportsSummary>>("/reports/summary"),
   distributionTotals: (startDate: string, endDate: string) =>
     apiFetch<ApiResponse<any>>(`/reports/distribution-totals?startDate=${startDate}&endDate=${endDate}`),
   inventory: () => apiFetch<ApiResponse<any[]>>("/reports/inventory"),
