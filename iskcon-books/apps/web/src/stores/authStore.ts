@@ -12,6 +12,8 @@ interface AuthState {
   logout: () => void;
   loadStoredAuth: () => Promise<void>;
   clearError: () => void;
+  updateProfile: (data: { name?: string; identifier?: string }) => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
 }
 
 export const useAuthStore = create<AuthState>((set) => {
@@ -77,5 +79,27 @@ export const useAuthStore = create<AuthState>((set) => {
     },
 
     clearError: () => set({ error: null }),
+
+    updateProfile: async (data) => {
+      try {
+        const updated = await authApi.updateProfile(data);
+        if (updated.data) {
+          set({ user: updated.data });
+          localStorage.setItem("user", JSON.stringify(updated.data));
+        }
+      } catch (error: any) {
+        set({ error: error.message || "Update failed" });
+        throw error;
+      }
+    },
+
+    changePassword: async (currentPassword, newPassword) => {
+      try {
+        await authApi.changePassword(currentPassword, newPassword);
+      } catch (error: any) {
+        set({ error: error.message || "Password change failed" });
+        throw error;
+      }
+    },
   };
 });

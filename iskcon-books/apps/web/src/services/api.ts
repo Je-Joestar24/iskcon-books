@@ -84,6 +84,16 @@ export const authApi = {
       body: JSON.stringify({ identifier, password, name }),
     }),
   profile: () => apiFetch<ApiResponse<AuthUser>>("/auth/profile"),
+  updateProfile: (data: { name?: string; identifier?: string }) =>
+    apiFetch<ApiResponse<AuthUser>>("/auth/profile", {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    apiFetch<ApiResponse<{ message: string }>>("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
 };
 
 /* ─── Books ─── */
@@ -129,6 +139,27 @@ export const distributionsApi = {
       method: "POST",
       body: JSON.stringify({ reason }),
     }),
+  myList: (params?: Record<string, string | number>) => {
+    const normalized: Record<string, string> = {};
+    if (params) {
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== "") normalized[k] = String(v);
+      });
+    }
+    const qs = Object.keys(normalized).length
+      ? "?" + new URLSearchParams(normalized).toString()
+      : "";
+    return apiFetch<PaginatedResponse<any>>(`/distributions/my${qs}`);
+  },
+  mySummary: (params?: { from?: string; to?: string }) => {
+    const normalized: Record<string, string> = {};
+    if (params?.from) normalized.from = params.from;
+    if (params?.to) normalized.to = params.to;
+    const qs = Object.keys(normalized).length
+      ? "?" + new URLSearchParams(normalized).toString()
+      : "";
+    return apiFetch<ApiResponse<any>>(`/distributions/my/summary${qs}`);
+  },
 };
 
 /* ─── Inventory ─── */

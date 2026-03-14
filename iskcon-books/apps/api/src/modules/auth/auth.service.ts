@@ -3,7 +3,7 @@ import jwt from "jsonwebtoken";
 import { getDb, toObjectId, env } from "../../config";
 import { UnauthorizedError, ConflictError, ForbiddenError } from "../../utils/errors";
 import { AuditService } from "../audit/audit.service";
-import type { LoginInput, RegisterInput } from "@iskcon/shared";
+import type { LoginInput, RegisterInput, UpdateProfileInput } from "@iskcon/shared";
 
 const BCRYPT_ROUNDS = 12;
 
@@ -140,5 +140,65 @@ export class AuthService {
       status: user.status,
       createdAt: user.createdAt,
     };
+  }
+
+  static async updateProfile(userId: string, input: UpdateProfileInput) {
+    const db = getDb();
+    const usersCol = db.collection("users");
+    const user = await usersCol.findOne({ _id: toObjectId(userId) });
+    if (!user) throw new UnauthorizedError("User not found");
+
+    const updates: Record<string, unknown> = { updatedAt: new Date() };
+    if (input.name !== undefined) updates.name = input.name;
+    if (input.identifier !== undefined && input.identifier !== user.identifier) {
+      const existing = await usersCol.findOne({ identifier: input.identifier });
+      if (existing) throw new ConflictError("Identifier already taken");
+      updates.identifier = input.identifier;
+    }
+
+    if (Object.keys(updates).length <= 1) {
+      return this.getProfile(userId);
+    }
+
+    await usersCol.updateOne(
+      { _id: toObjectId(userId) },
+      { $set: updates }
+    );
+
+    await AuditService.log({
+      actorId: userId,
+      action: "PROFILE_UPDATED",
+      entityType: "User",
+      entityId: userId,
+      summary: "Profile updated",
+      meta: input,
+    });
+
+    return this.getProfile(userId);
+  }
+
+  static async changePassword(userId: string, currentPassword: string, newPassword: string) {
+    const db = getDb();
+    const user = await db.collection("users").findOne({ _id: toObjectId(userId) });
+    if (!user) throw new UnauthorizedError("User not found");
+
+    const valid = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!valid) throw new UnauthorizedError("Current password is incorrect");
+
+    const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+    await db.collection("users").updateOne(
+      { _id: toObjectId(userId) },
+      { $set: { passwordHash, updatedAt: new Date() } }
+    );
+
+    await AuditService.log({
+      actorId: userId,
+      action: "PASSWORD_CHANGED",
+      entityType: "User",
+      entityId: userId,
+      summary: "Password changed",
+    });
+
+    return { success: true };
   }
 }

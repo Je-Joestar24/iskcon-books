@@ -320,6 +320,7 @@ export class DistributionsService {
     volunteerId?: string;
     status?: string;
     stockSource?: string;
+    paymentType?: string;
   }) {
     const db = getDb();
     const page = options.page || 1;
@@ -330,6 +331,7 @@ export class DistributionsService {
     if (options.volunteerId) filter.volunteerId = toObjectId(options.volunteerId);
     if (options.status) filter.status = options.status;
     if (options.stockSource) filter.stockSource = options.stockSource;
+    if (options.paymentType) filter.paymentType = options.paymentType;
 
     const total = await db.collection("distributionBatches").countDocuments(filter);
 
@@ -439,6 +441,109 @@ export class DistributionsService {
         bookTitle: l.bookTitle,
         bookSize: l.bookSize,
       })),
+    };
+  }
+
+  static async getVolunteerSummary(options: {
+    volunteerId: string;
+    from?: Date;
+    to?: Date;
+  }) {
+    const db = getDb();
+    const match: Record<string, any> = {
+      volunteerId: toObjectId(options.volunteerId),
+    };
+    if (options.from || options.to) {
+      match.createdAt = {};
+      if (options.from) match.createdAt.$gte = options.from;
+      if (options.to) match.createdAt.$lte = options.to;
+    }
+
+    const pipeline = [
+      { $match: match },
+      { $unwind: "$lines" },
+      {
+        $group: {
+          _id: "$_id",
+          status: { $first: "$status" },
+          stockSource: { $first: "$stockSource" },
+          paymentType: { $first: "$paymentType" },
+          sessionTotal: { $first: "$sessionTotal" },
+          booksInBatch: { $sum: "$lines.quantity" },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          totalBatches: { $sum: 1 },
+          totalBooks: { $sum: "$booksInBatch" },
+          approvedBatches: {
+            $sum: { $cond: [{ $eq: ["$status", "APPROVED"] }, 1, 0] },
+          },
+          pendingBatches: {
+            $sum: {
+              $cond: [{ $eq: ["$status", "PENDING_APPROVAL"] }, 1, 0],
+            },
+          },
+          rejectedBatches: {
+            $sum: { $cond: [{ $eq: ["$status", "REJECTED"] }, 1, 0] },
+          },
+          templeBooks: {
+            $sum: {
+              $cond: [{ $eq: ["$stockSource", "TEMPLE"] }, "$booksInBatch", 0],
+            },
+          },
+          personalBooks: {
+            $sum: {
+              $cond: [{ $eq: ["$stockSource", "PERSONAL"] }, "$booksInBatch", 0],
+            },
+          },
+          paidBooks: {
+            $sum: {
+              $cond: [{ $eq: ["$paymentType", "PAID"] }, "$booksInBatch", 0],
+            },
+          },
+          freeBooks: {
+            $sum: {
+              $cond: [{ $eq: ["$paymentType", "FREE"] }, "$booksInBatch", 0],
+            },
+          },
+          totalPaidAmount: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ["$paymentType", "PAID"] },
+                    { $ifNull: ["$sessionTotal", false] },
+                  ],
+                },
+                "$sessionTotal",
+                0,
+              ],
+            },
+          },
+        },
+      },
+    ];
+
+    const [row] = await db
+      .collection("distributionBatches")
+      .aggregate(pipeline)
+      .toArray();
+
+    return {
+      totalBatches: row?.totalBatches ?? 0,
+      totalBooks: row?.totalBooks ?? 0,
+      approvedBatches: row?.approvedBatches ?? 0,
+      pendingBatches: row?.pendingBatches ?? 0,
+      rejectedBatches: row?.rejectedBatches ?? 0,
+      templeBooks: row?.templeBooks ?? 0,
+      personalBooks: row?.personalBooks ?? 0,
+      paidBooks: row?.paidBooks ?? 0,
+      freeBooks: row?.freeBooks ?? 0,
+      totalPaidAmount: row?.totalPaidAmount
+        ? Number(row.totalPaidAmount)
+        : 0,
     };
   }
 }

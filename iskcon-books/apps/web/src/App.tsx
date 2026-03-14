@@ -12,6 +12,7 @@ import ReportsPage from "./pages/ReportsPage";
 import SettingsPage from "./pages/SettingsPage";
 import AuditPage from "./pages/AuditPage";
 import UsersPage from "./pages/UsersPage";
+import MyDistributionsPage from "./pages/MyDistributions";
 
 export default function App() {
   const loadStoredAuth = useAuthStore((s) => s.loadStoredAuth);
@@ -42,6 +43,7 @@ export default function App() {
       >
         <Route index element={<Navigate to="/distribute" replace />} />
         <Route path="distribute" element={<DistributePage />} />
+        <Route path="my-distributions" element={<MyDistributionsPage />} />
         <Route path="approvals" element={<ApprovalsPage />} />
         <Route path="inventory" element={<InventoryPage />} />
         <Route path="reports" element={<ReportsPage />} />

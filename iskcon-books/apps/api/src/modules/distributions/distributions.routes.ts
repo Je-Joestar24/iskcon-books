@@ -5,7 +5,12 @@ import { DistributionsController } from "./distributions.controller";
 
 const router = Router();
 
+// All distributions (volunteers automatically scoped to their own)
 router.get("/", authenticate, DistributionsController.list);
+
+// Current user's distributions
+router.get("/my", authenticate, DistributionsController.listMine);
+router.get("/my/summary", authenticate, DistributionsController.mySummary);
 
 router.get("/:id", authenticate, DistributionsController.getById);
 

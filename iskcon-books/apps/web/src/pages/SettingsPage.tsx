@@ -45,7 +45,7 @@ export default function SettingsPage() {
             <MenuLink to="/audit" icon={<FileText size={18} />} label="Audit Log" />
           </>
         )}
-        <MenuLink to="/distribute" icon={<History size={18} />} label="My Distributions" />
+        <MenuLink to="/my-distributions" icon={<History size={18} />} label="My Distributions" />
         <MenuLink to="/reports" icon={<DollarSign size={18} />} label="My Ledger" last />
       </div>
 

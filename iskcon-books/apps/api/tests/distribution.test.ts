@@ -178,6 +178,7 @@ describe("DistributionsController", () => {
         volunteerId: "vol1",
         status: "DRAFT",
         stockSource: "TEMPLE",
+        paymentType: undefined,
       });
       expect(res.json).toHaveBeenCalledWith({ success: true, ...result });
     });
@@ -199,7 +200,31 @@ describe("DistributionsController", () => {
         volunteerId: undefined,
         status: undefined,
         stockSource: undefined,
+        paymentType: undefined,
       });
+    });
+
+    it("passes paymentType when provided", async () => {
+      const req = mockRequest({
+        query: { paymentType: "PAID" },
+        user: { id: "admin1", role: "ADMIN" },
+      });
+      const res = mockResponse();
+      const next = mockNext();
+      const result = { data: [], pagination: { page: 1, limit: 50, total: 0, totalPages: 0 } };
+      vi.mocked(DistributionsService.findMany).mockResolvedValue(result as any);
+
+      await DistributionsController.list(req, res, next);
+
+      expect(DistributionsService.findMany).toHaveBeenCalledWith({
+        page: undefined,
+        limit: undefined,
+        volunteerId: undefined,
+        status: undefined,
+        stockSource: undefined,
+        paymentType: "PAID",
+      });
+      expect(res.json).toHaveBeenCalledWith({ success: true, ...result });
     });
 
     it("calls next when service throws", async () => {
@@ -209,6 +234,114 @@ describe("DistributionsController", () => {
       vi.mocked(DistributionsService.findMany).mockRejectedValue(new Error("DB error"));
 
       await DistributionsController.list(req, res, next);
+
+      expect(next).toHaveBeenCalled();
+    });
+  });
+
+  describe("listMine", () => {
+    it("forces volunteerId to current user and parses query", async () => {
+      const req = mockRequest({
+        query: { page: "3", limit: "5", status: "APPROVED", stockSource: "PERSONAL", paymentType: "FREE" },
+        user: { id: "volX", role: "VOLUNTEER" },
+      });
+      const res = mockResponse();
+      const next = mockNext();
+      const result = {
+        data: [],
+        pagination: { page: 3, limit: 5, total: 0, totalPages: 0 },
+      };
+      vi.mocked(DistributionsService.findMany).mockResolvedValue(result as any);
+
+      await DistributionsController.listMine(req, res, next);
+
+      expect(DistributionsService.findMany).toHaveBeenCalledWith({
+        page: 3,
+        limit: 5,
+        volunteerId: "volX",
+        status: "APPROVED",
+        stockSource: "PERSONAL",
+        paymentType: "FREE",
+      });
+      expect(res.json).toHaveBeenCalledWith({ success: true, ...result });
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it("calls next when service throws", async () => {
+      const req = mockRequest({
+        query: {},
+        user: { id: "volX", role: "VOLUNTEER" },
+      });
+      const res = mockResponse();
+      const next = mockNext();
+      vi.mocked(DistributionsService.findMany).mockRejectedValue(new Error("DB error"));
+
+      await DistributionsController.listMine(req, res, next);
+
+      expect(next).toHaveBeenCalled();
+    });
+  });
+
+  describe("mySummary", () => {
+    it("calls service with volunteerId and parsed dates", async () => {
+      const req = mockRequest({
+        query: { from: "2024-01-01", to: "2024-02-01" },
+        user: { id: "vol1", role: "VOLUNTEER" },
+      });
+      const res = mockResponse();
+      const next = mockNext();
+      const summary = {
+        totalBatches: 5,
+        totalBooks: 120,
+        approvedBatches: 3,
+        pendingBatches: 1,
+        rejectedBatches: 1,
+        templeBooks: 80,
+        personalBooks: 40,
+        paidBooks: 50,
+        freeBooks: 70,
+        totalPaidAmount: 250,
+      };
+      vi.mocked(DistributionsService.getVolunteerSummary).mockResolvedValue(summary as any);
+
+      await DistributionsController.mySummary(req, res, next);
+
+      expect(DistributionsService.getVolunteerSummary).toHaveBeenCalledTimes(1);
+      const arg = vi.mocked(DistributionsService.getVolunteerSummary).mock.calls[0][0];
+      expect(arg.volunteerId).toBe("vol1");
+      expect(arg.from).toEqual(new Date("2024-01-01"));
+      expect(arg.to).toEqual(new Date("2024-02-01"));
+      expect(res.json).toHaveBeenCalledWith({ success: true, data: summary });
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it("omits dates when not provided", async () => {
+      const req = mockRequest({
+        query: {},
+        user: { id: "vol1", role: "VOLUNTEER" },
+      });
+      const res = mockResponse();
+      const next = mockNext();
+      vi.mocked(DistributionsService.getVolunteerSummary).mockResolvedValue({} as any);
+
+      await DistributionsController.mySummary(req, res, next);
+
+      const arg = vi.mocked(DistributionsService.getVolunteerSummary).mock.calls[0][0];
+      expect(arg.volunteerId).toBe("vol1");
+      expect(arg.from).toBeUndefined();
+      expect(arg.to).toBeUndefined();
+    });
+
+    it("calls next when service throws", async () => {
+      const req = mockRequest({
+        query: {},
+        user: { id: "vol1", role: "VOLUNTEER" },
+      });
+      const res = mockResponse();
+      const next = mockNext();
+      vi.mocked(DistributionsService.getVolunteerSummary).mockRejectedValue(new Error("DB error"));
+
+      await DistributionsController.mySummary(req, res, next);
 
       expect(next).toHaveBeenCalled();
     });

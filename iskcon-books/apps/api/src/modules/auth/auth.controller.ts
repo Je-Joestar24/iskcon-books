@@ -42,4 +42,23 @@ export class AuthController {
       next(error);
     }
   }
+
+  static async updateProfile(req: Request, res: Response, next: NextFunction) {
+    try {
+      const user = await AuthService.updateProfile(req.user!.id, req.body);
+      res.json({ success: true, data: user });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async changePassword(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { currentPassword, newPassword } = req.body;
+      await AuthService.changePassword(req.user!.id, currentPassword, newPassword);
+      res.json({ success: true, message: "Password updated" });
+    } catch (error) {
+      next(error);
+    }
+  }
 }

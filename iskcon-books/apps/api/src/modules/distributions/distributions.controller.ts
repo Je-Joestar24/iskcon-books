@@ -53,7 +53,7 @@ export class DistributionsController {
 
   static async list(req: Request, res: Response, next: NextFunction) {
     try {
-      const { page, limit, status, stockSource } = req.query;
+      const { page, limit, status, stockSource, paymentType } = req.query;
       const isVolunteer = req.user!.role === "VOLUNTEER";
       const pageNum = page ? parseInt(String(page), 10) : undefined;
       const limitNum = limit ? parseInt(String(limit), 10) : undefined;
@@ -64,6 +64,7 @@ export class DistributionsController {
         volunteerId: isVolunteer ? req.user!.id : undefined,
         status: (status as string) || undefined,
         stockSource: (stockSource as string) || undefined,
+        paymentType: (paymentType as string) || undefined,
       });
       res.json({ success: true, ...result });
     } catch (error) {
@@ -87,6 +88,55 @@ export class DistributionsController {
       }
 
       res.json({ success: true, data: batch });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async listMine(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { page, limit, status, stockSource, paymentType } = req.query;
+      const pageNum = page ? parseInt(String(page), 10) : undefined;
+      const limitNum = limit ? parseInt(String(limit), 10) : undefined;
+
+      const result = await DistributionsService.findMany({
+        page:
+          pageNum !== undefined && !Number.isNaN(pageNum) ? pageNum : undefined,
+        limit:
+          limitNum !== undefined && !Number.isNaN(limitNum)
+            ? limitNum
+            : undefined,
+        volunteerId: req.user!.id,
+        status: (status as string) || undefined,
+        stockSource: (stockSource as string) || undefined,
+        paymentType: (paymentType as string) || undefined,
+      });
+
+      res.json({ success: true, ...result });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async mySummary(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { from, to } = req.query;
+      const fromDate =
+        typeof from === "string" && from
+          ? new Date(from)
+          : undefined;
+      const toDate =
+        typeof to === "string" && to
+          ? new Date(to)
+          : undefined;
+
+      const summary = await DistributionsService.getVolunteerSummary({
+        volunteerId: req.user!.id,
+        from: fromDate,
+        to: toDate,
+      });
+
+      res.json({ success: true, data: summary });
     } catch (error) {
       next(error);
     }
