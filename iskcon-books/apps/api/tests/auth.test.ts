@@ -31,12 +31,14 @@ describe("Auth: signup (register) and login", () => {
     it("creates a new user with VOLUNTEER role and PENDING status", async () => {
       const result = await AuthService.register({
         identifier: "newuser",
+        email: "newuser@example.com",
         password: "securepass123",
         name: "New User",
       });
 
       expect(result).toMatchObject({
         identifier: "newuser",
+        email: "newuser@example.com",
         name: "New User",
         role: "VOLUNTEER",
         status: "PENDING",
@@ -50,6 +52,7 @@ describe("Auth: signup (register) and login", () => {
       const user = await db.collection("users").findOne({ identifier: "newuser" });
       expect(user).toBeDefined();
       expect(user!.name).toBe("New User");
+      expect(user!.email).toBe("newuser@example.com");
       expect(user!.role).toBe("VOLUNTEER");
       expect(user!.status).toBe("PENDING");
       expect(user!.passwordHash).toBeDefined();
@@ -61,11 +64,24 @@ describe("Auth: signup (register) and login", () => {
     it("throws ConflictError when identifier is already taken", async () => {
       const err = await AuthService.register({
         identifier: "newuser",
+        email: "another@example.com",
         password: "anotherpass",
         name: "Duplicate User",
       }).then(() => null, (e: unknown) => e as { message: string; statusCode: number });
       expect(err).not.toBeNull();
       expect(err!.message).toBe("Identifier already taken");
+      expect(err!.statusCode).toBe(409);
+    });
+
+    it("throws ConflictError when email is already taken", async () => {
+      const err = await AuthService.register({
+        identifier: "different-user",
+        email: "newuser@example.com",
+        password: "anotherpass",
+        name: "Duplicate Email",
+      }).then(() => null, (e: unknown) => e as { message: string; statusCode: number });
+      expect(err).not.toBeNull();
+      expect(err!.message).toBe("Email already taken");
       expect(err!.statusCode).toBe(409);
     });
 
@@ -79,6 +95,7 @@ describe("Auth: signup (register) and login", () => {
       const last = auditEvents[auditEvents.length - 1];
       expect(last.summary).toContain("New User");
       expect(last.summary).toContain("newuser");
+      expect(last.summary).toContain("newuser@example.com");
     });
   });
 
@@ -93,6 +110,7 @@ describe("Auth: signup (register) and login", () => {
 
       await db.collection("users").insertOne({
         identifier: activeIdentifier,
+        email: "active@example.com",
         passwordHash: hash,
         name: "Active User",
         role: "VOLUNTEER",
@@ -103,6 +121,7 @@ describe("Auth: signup (register) and login", () => {
 
       await db.collection("users").insertOne({
         identifier: pendingIdentifier,
+        email: "pending@example.com",
         passwordHash: hash,
         name: "Pending User",
         role: "VOLUNTEER",
@@ -113,6 +132,7 @@ describe("Auth: signup (register) and login", () => {
 
       await db.collection("users").insertOne({
         identifier: suspendedIdentifier,
+        email: "suspended@example.com",
         passwordHash: hash,
         name: "Suspended User",
         role: "VOLUNTEER",
@@ -132,6 +152,7 @@ describe("Auth: signup (register) and login", () => {
       expect(result).toHaveProperty("refreshToken");
       expect(result.user).toMatchObject({
         identifier: activeIdentifier,
+        email: "active@example.com",
         name: "Active User",
         role: "VOLUNTEER",
         status: "ACTIVE",
@@ -141,6 +162,20 @@ describe("Auth: signup (register) and login", () => {
       expect(result.accessToken.length).toBeGreaterThan(0);
       expect(typeof result.refreshToken).toBe("string");
       expect(result.refreshToken.length).toBeGreaterThan(0);
+    });
+
+    it("allows login using email", async () => {
+      const result = await AuthService.login({
+        email: "active@example.com",
+        password: "mypassword",
+      });
+
+      expect(result.user).toMatchObject({
+        identifier: activeIdentifier,
+        email: "active@example.com",
+      });
+      expect(typeof result.accessToken).toBe("string");
+      expect(result.accessToken.length).toBeGreaterThan(0);
     });
 
     it("throws UnauthorizedError for wrong password", async () => {

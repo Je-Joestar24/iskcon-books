@@ -13,8 +13,11 @@ const passwordSchema = z
   .string()
   .min(6, "Password must be at least 6 characters");
 
+const emailSchema = z.string().email("A valid email is required");
+
 export const createUserSchema = z.object({
   identifier: identifierSchema,
+  email: emailSchema,
   password: passwordSchema,
   name: z.string().min(1, "Name is required").max(100),
   role: z.enum(["VOLUNTEER", "COORDINATOR", "ADMIN"]).default("VOLUNTEER"),
@@ -24,6 +27,7 @@ export const createUserSchema = z.object({
 export const updateUserSchema = z.object({
   name: z.string().min(1, "Name is required").max(100).optional(),
   identifier: identifierSchema.optional(),
+  email: emailSchema.optional(),
 });
 
 export type CreateUserInput = z.infer<typeof createUserSchema>;

@@ -20,6 +20,7 @@ async function migrate() {
     // ─── Users ───────────────────────────────────────────
     const users = db.collection("users");
     await users.createIndex({ identifier: 1 }, { unique: true });
+    await users.createIndex({ email: 1 }, { unique: true });
     await users.createIndex({ role: 1 });
     await users.createIndex({ status: 1 });
     console.log("  ✓ users indexes");

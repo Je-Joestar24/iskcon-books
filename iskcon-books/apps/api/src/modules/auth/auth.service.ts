@@ -12,13 +12,19 @@ export class AuthService {
     const db = getDb();
     const usersCol = db.collection("users");
 
-    const existing = await usersCol.findOne({ identifier: input.identifier });
-    if (existing) throw new ConflictError("Identifier already taken");
+    const normalizedEmail = input.email.toLowerCase();
+    const [existingIdentifier, existingEmail] = await Promise.all([
+      usersCol.findOne({ identifier: input.identifier }),
+      usersCol.findOne({ email: normalizedEmail }),
+    ]);
+    if (existingIdentifier) throw new ConflictError("Identifier already taken");
+    if (existingEmail) throw new ConflictError("Email already taken");
 
     const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
 
     const result = await usersCol.insertOne({
       identifier: input.identifier,
+      email: normalizedEmail,
       passwordHash,
       name: input.name,
       role: "VOLUNTEER",
@@ -34,12 +40,13 @@ export class AuthService {
       action: "USER_REGISTERED",
       entityType: "User",
       entityId: userId,
-      summary: `New user registered: ${input.name} (${input.identifier})`,
+      summary: `New user registered: ${input.name} (${input.identifier}, ${normalizedEmail})`,
     });
 
     return {
       id: userId,
       identifier: input.identifier,
+      email: normalizedEmail,
       name: input.name,
       role: "VOLUNTEER",
       status: "PENDING",
@@ -49,7 +56,14 @@ export class AuthService {
 
   static async login(input: LoginInput) {
     const db = getDb();
-    const user = await db.collection("users").findOne({ identifier: input.identifier });
+    const normalizedEmail = input.email?.toLowerCase();
+    const filters: Record<string, string>[] = [];
+    if (input.identifier) filters.push({ identifier: input.identifier });
+    if (normalizedEmail) filters.push({ email: normalizedEmail });
+
+    const user = await db.collection("users").findOne({
+      $or: filters,
+    });
     if (!user) throw new UnauthorizedError("Invalid credentials");
 
     const valid = await bcrypt.compare(input.password, user.passwordHash);
@@ -79,6 +93,7 @@ export class AuthService {
       user: {
         id: user._id.toString(),
         identifier: user.identifier,
+        email: user.email,
         name: user.name,
         role: user.role,
         status: user.status,
@@ -114,6 +129,7 @@ export class AuthService {
         user: {
           id: user._id.toString(),
           identifier: user.identifier,
+          email: user.email,
           name: user.name,
           role: user.role,
           status: user.status,
@@ -135,6 +151,7 @@ export class AuthService {
     return {
       id: user._id.toString(),
       identifier: user.identifier,
+      email: user.email,
       name: user.name,
       role: user.role,
       status: user.status,
@@ -154,6 +171,14 @@ export class AuthService {
       const existing = await usersCol.findOne({ identifier: input.identifier });
       if (existing) throw new ConflictError("Identifier already taken");
       updates.identifier = input.identifier;
+    }
+    if (input.email !== undefined) {
+      const normalizedEmail = input.email.toLowerCase();
+      if (normalizedEmail !== user.email) {
+        const existing = await usersCol.findOne({ email: normalizedEmail });
+        if (existing) throw new ConflictError("Email already taken");
+        updates.email = normalizedEmail;
+      }
     }
 
     if (Object.keys(updates).length <= 1) {

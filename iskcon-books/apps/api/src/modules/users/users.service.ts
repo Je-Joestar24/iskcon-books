@@ -20,6 +20,7 @@ export class UsersService {
       filter.$or = [
         { name: { $regex: options.search, $options: "i" } },
         { identifier: { $regex: options.search, $options: "i" } },
+        { email: { $regex: options.search, $options: "i" } },
       ];
     }
 
@@ -36,6 +37,7 @@ export class UsersService {
       data: rows.map((u) => ({
         id: u._id.toString(),
         identifier: u.identifier,
+        email: u.email,
         name: u.name,
         role: u.role,
         status: u.status,
@@ -56,6 +58,7 @@ export class UsersService {
     return {
       id: user._id.toString(),
       identifier: user.identifier,
+      email: user.email,
       name: user.name,
       role: user.role,
       status: user.status,
@@ -68,14 +71,19 @@ export class UsersService {
     const db = getDb();
     const usersCol = db.collection("users");
 
-    const existing = await usersCol.findOne({ identifier: input.identifier });
-    if (existing) throw new ConflictError("Identifier already taken");
+    const [existingIdentifier, existingEmail] = await Promise.all([
+      usersCol.findOne({ identifier: input.identifier }),
+      usersCol.findOne({ email: input.email.toLowerCase() }),
+    ]);
+    if (existingIdentifier) throw new ConflictError("Identifier already taken");
+    if (existingEmail) throw new ConflictError("Email already taken");
 
     const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
     const now = new Date();
 
     const result = await usersCol.insertOne({
       identifier: input.identifier,
+      email: input.email.toLowerCase(),
       passwordHash,
       name: input.name,
       role: input.role,
@@ -92,12 +100,13 @@ export class UsersService {
       entityType: "User",
       entityId: userId,
       summary: `User created: ${input.name} (${input.identifier}) with role ${input.role}`,
-      meta: { role: input.role, status: input.status },
+      meta: { email: input.email.toLowerCase(), role: input.role, status: input.status },
     });
 
     return {
       id: userId,
       identifier: input.identifier,
+      email: input.email.toLowerCase(),
       name: input.name,
       role: input.role,
       status: input.status,
@@ -117,6 +126,14 @@ export class UsersService {
         const existing = await db.collection("users").findOne({ identifier: input.identifier });
         if (existing) throw new ConflictError("Identifier already taken");
         updates.identifier = input.identifier;
+      }
+    }
+    if (input.email !== undefined) {
+      const normalizedEmail = input.email.toLowerCase();
+      if (normalizedEmail !== user.email) {
+        const existing = await db.collection("users").findOne({ email: normalizedEmail });
+        if (existing) throw new ConflictError("Email already taken");
+        updates.email = normalizedEmail;
       }
     }
 
@@ -168,6 +185,7 @@ export class UsersService {
     return {
       id: userId,
       identifier: user.identifier,
+      email: user.email,
       name: user.name,
       role: newRole,
       status: user.status,
@@ -197,6 +215,7 @@ export class UsersService {
     return {
       id: userId,
       identifier: user.identifier,
+      email: user.email,
       name: user.name,
       role: user.role,
       status: newStatus,

@@ -25,7 +25,7 @@ async function seed() {
     const admin = await usersCol.findOneAndUpdate(
       { identifier: "superadmin" },
       {
-        $set: { passwordHash: adminHash, name: "Super Admin", role: "SUPER_ADMIN", status: "ACTIVE", updatedAt: new Date() },
+        $set: { passwordHash: adminHash, email: "superadmin@iskcon.local", name: "Super Admin", role: "SUPER_ADMIN", status: "ACTIVE", updatedAt: new Date() },
         $setOnInsert: { createdAt: new Date() },
       },
       { upsert: true, returnDocument: "after" }
@@ -36,7 +36,7 @@ async function seed() {
     await usersCol.findOneAndUpdate(
       { identifier: "coordinator" },
       {
-        $set: { passwordHash: coordHash, name: "Temple Coordinator", role: "COORDINATOR", status: "ACTIVE", updatedAt: new Date() },
+        $set: { passwordHash: coordHash, email: "coordinator@iskcon.local", name: "Temple Coordinator", role: "COORDINATOR", status: "ACTIVE", updatedAt: new Date() },
         $setOnInsert: { createdAt: new Date() },
       },
       { upsert: true, returnDocument: "after" }
@@ -47,7 +47,7 @@ async function seed() {
     await usersCol.findOneAndUpdate(
       { identifier: "volunteer1" },
       {
-        $set: { passwordHash: volHash, name: "Test Volunteer", role: "VOLUNTEER", status: "ACTIVE", updatedAt: new Date() },
+        $set: { passwordHash: volHash, email: "volunteer1@iskcon.local", name: "Test Volunteer", role: "VOLUNTEER", status: "ACTIVE", updatedAt: new Date() },
         $setOnInsert: { createdAt: new Date() },
       },
       { upsert: true, returnDocument: "after" }
