@@ -118,6 +118,7 @@ export default function UsersPage() {
   const handleCreateUser = useCallback(
     async (data: {
       identifier: string;
+      email: string;
       password: string;
       name: string;
       role: string;
@@ -129,7 +130,7 @@ export default function UsersPage() {
   );
 
   const handleUpdateUser = useCallback(
-    async (id: string, data: { name?: string; identifier?: string }) => {
+    async (id: string, data: { name?: string; identifier?: string; email?: string }) => {
       await usersApi.update(id, data);
     },
     []

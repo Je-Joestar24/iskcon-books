@@ -26,6 +26,18 @@ export function setOnTokenRefreshFailed(callback: () => void) {
   onTokenRefreshFailed = callback;
 }
 
+/** Build login body: email if value looks like an email, else username identifier. */
+export function buildLoginPayload(loginId: string, password: string) {
+  const trimmed = loginId.trim();
+  const body: { password: string; identifier?: string; email?: string } = { password };
+  if (trimmed.includes("@")) {
+    body.email = trimmed.toLowerCase();
+  } else {
+    body.identifier = trimmed;
+  }
+  return body;
+}
+
 async function tryRefresh(): Promise<boolean> {
   if (!refreshToken) return false;
   try {
@@ -73,18 +85,18 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
 
 /* ─── Auth ─── */
 export const authApi = {
-  login: (identifier: string, password: string) =>
+  login: (loginId: string, password: string) =>
     apiFetch<ApiResponse<{ accessToken: string; refreshToken: string; user: AuthUser }>>(
       "/auth/login",
-      { method: "POST", body: JSON.stringify({ identifier, password }) }
+      { method: "POST", body: JSON.stringify(buildLoginPayload(loginId, password)) }
     ),
-  register: (identifier: string, password: string, name: string) =>
+  register: (identifier: string, email: string, password: string, name: string) =>
     apiFetch<ApiResponse<AuthUser>>("/auth/register", {
       method: "POST",
-      body: JSON.stringify({ identifier, password, name }),
+      body: JSON.stringify({ identifier, email: email.trim().toLowerCase(), password, name }),
     }),
   profile: () => apiFetch<ApiResponse<AuthUser>>("/auth/profile"),
-  updateProfile: (data: { name?: string; identifier?: string }) =>
+  updateProfile: (data: { name?: string; identifier?: string; email?: string }) =>
     apiFetch<ApiResponse<AuthUser>>("/auth/profile", {
       method: "PATCH",
       body: JSON.stringify(data),
@@ -234,6 +246,7 @@ export const USERS_PAGE_LIMIT = 10;
 export interface UserListItem {
   id: string;
   identifier: string;
+  email?: string;
   name: string;
   role: string;
   status: string;
@@ -257,12 +270,19 @@ export const usersApi = {
   },
   getById: (id: string) =>
     apiFetch<ApiResponse<UserDetail>>(`/users/${id}`),
-  create: (data: { identifier: string; password: string; name: string; role?: string; status?: string }) =>
+  create: (data: {
+    identifier: string;
+    email: string;
+    password: string;
+    name: string;
+    role?: string;
+    status?: string;
+  }) =>
     apiFetch<ApiResponse<UserDetail>>("/users", {
       method: "POST",
-      body: JSON.stringify(data),
+      body: JSON.stringify({ ...data, email: data.email.trim().toLowerCase() }),
     }),
-  update: (id: string, data: { name?: string; identifier?: string }) =>
+  update: (id: string, data: { name?: string; identifier?: string; email?: string }) =>
     apiFetch<ApiResponse<UserDetail>>(`/users/${id}`, {
       method: "PATCH",
       body: JSON.stringify(data),

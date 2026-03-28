@@ -64,6 +64,12 @@ export function UsersViewModal({
             <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Identifier</p>
             <p className="mt-0.5 font-mono text-gray-900">@{user.identifier}</p>
           </div>
+          {user.email && (
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Email</p>
+              <p className="mt-0.5 text-gray-900">{user.email}</p>
+            </div>
+          )}
           <div className="flex flex-wrap gap-2">
             <div>
               <p className="text-xs font-medium uppercase tracking-wider text-gray-500">Role</p>

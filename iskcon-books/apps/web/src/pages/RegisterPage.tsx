@@ -6,6 +6,7 @@ import { useAuthStore } from "../stores/authStore";
 export default function RegisterPage() {
   const [name, setName] = useState("");
   const [identifier, setIdentifier] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [success, setSuccess] = useState(false);
@@ -16,9 +17,9 @@ export default function RegisterPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !identifier.trim() || !password.trim()) return;
+    if (!name.trim() || !identifier.trim() || !email.trim() || !password.trim()) return;
     try {
-      await register(identifier.trim(), password, name.trim());
+      await register(identifier.trim(), email.trim(), password, name.trim());
       setSuccess(true);
     } catch {}
   };
@@ -74,8 +75,11 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Identifier (username)</label>
+              <label htmlFor="register-identifier" className="mb-1 block text-sm font-medium text-gray-700">
+                Identifier (username)
+              </label>
               <input
+                id="register-identifier"
                 type="text"
                 value={identifier}
                 onChange={(e) => { setIdentifier(e.target.value); clearError(); }}
@@ -83,6 +87,24 @@ export default function RegisterPage() {
                 autoComplete="username"
                 className="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
                 placeholder="Choose a username"
+                aria-label="Username identifier"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="register-email" className="mb-1 block text-sm font-medium text-gray-700">
+                Email
+              </label>
+              <input
+                id="register-email"
+                type="email"
+                value={email}
+                onChange={(e) => { setEmail(e.target.value); clearError(); }}
+                autoComplete="email"
+                inputMode="email"
+                className="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
+                placeholder="you@example.com"
+                aria-label="Email address"
               />
             </div>
 
@@ -113,7 +135,7 @@ export default function RegisterPage() {
 
             <button
               type="submit"
-              disabled={isLoading || !name.trim() || !identifier.trim() || !password.trim()}
+              disabled={isLoading || !name.trim() || !identifier.trim() || !email.trim() || !password.trim()}
               className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-primary-dark disabled:opacity-50"
             >
               {isLoading ? "Creating account..." : "Register"}

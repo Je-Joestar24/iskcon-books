@@ -7,6 +7,7 @@ interface UsersAddModalProps {
   onSuccess: () => void;
   onSubmit: (data: {
     identifier: string;
+    email: string;
     password: string;
     name: string;
     role: string;
@@ -21,6 +22,7 @@ export function UsersAddModal({
   onSubmit,
 }: UsersAddModalProps) {
   const [identifier, setIdentifier] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState("VOLUNTEER");
@@ -49,16 +51,23 @@ export function UsersAddModal({
       setError("Name is required.");
       return;
     }
+    const emailTrim = email.trim().toLowerCase();
+    if (!emailTrim || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim)) {
+      setError("A valid email is required.");
+      return;
+    }
     setSubmitting(true);
     try {
       await onSubmit({
         identifier: idTrim,
+        email: emailTrim,
         password,
         name: nameTrim,
         role,
         status,
       });
       setIdentifier("");
+      setEmail("");
       setPassword("");
       setName("");
       setRole("VOLUNTEER");
@@ -109,6 +118,21 @@ export function UsersAddModal({
               {error}
             </p>
           )}
+          <div>
+            <label htmlFor="add-email" className="mb-1 block text-sm font-medium text-gray-700">
+              Email
+            </label>
+            <input
+              id="add-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="user@example.com"
+              required
+              autoComplete="email"
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
+            />
+          </div>
           <div>
             <label htmlFor="add-identifier" className="mb-1 block text-sm font-medium text-gray-700">
               Identifier (login)

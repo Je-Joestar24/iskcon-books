@@ -7,12 +7,12 @@ interface AuthState {
   isAuthenticated: boolean;
   isLoading: boolean;
   error: string | null;
-  login: (identifier: string, password: string) => Promise<void>;
-  register: (identifier: string, password: string, name: string) => Promise<void>;
+  login: (loginId: string, password: string) => Promise<void>;
+  register: (identifier: string, email: string, password: string, name: string) => Promise<void>;
   logout: () => void;
   loadStoredAuth: () => Promise<void>;
   clearError: () => void;
-  updateProfile: (data: { name?: string; identifier?: string }) => Promise<void>;
+  updateProfile: (data: { name?: string; identifier?: string; email?: string }) => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
 }
 
@@ -28,10 +28,10 @@ export const useAuthStore = create<AuthState>((set) => {
     isLoading: true,
     error: null,
 
-    login: async (identifier, password) => {
+    login: async (loginId, password) => {
       set({ isLoading: true, error: null });
       try {
-        const result = await authApi.login(identifier, password);
+        const result = await authApi.login(loginId, password);
         const { accessToken, refreshToken, user } = result.data!;
         setTokens(accessToken, refreshToken);
         localStorage.setItem("user", JSON.stringify(user));
@@ -42,10 +42,10 @@ export const useAuthStore = create<AuthState>((set) => {
       }
     },
 
-    register: async (identifier, password, name) => {
+    register: async (identifier, email, password, name) => {
       set({ isLoading: true, error: null });
       try {
-        await authApi.register(identifier, password, name);
+        await authApi.register(identifier, email, password, name);
         set({ isLoading: false });
       } catch (error: any) {
         set({ error: error.message || "Registration failed", isLoading: false });

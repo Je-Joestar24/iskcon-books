@@ -33,6 +33,7 @@ export interface AuthTokens {
 export interface AuthUser {
   id: string;
   identifier: string;
+  email?: string;
   name: string;
   role: UserRole;
   status: UserStatus;

@@ -15,6 +15,7 @@ export function NavProfile() {
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const [editIdentifier, setEditIdentifier] = useState("");
+  const [editEmail, setEditEmail] = useState("");
   const [editName, setEditName] = useState("");
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -42,6 +43,7 @@ export function NavProfile() {
   useEffect(() => {
     if (drawerOpen && user) {
       setEditIdentifier(user.identifier ?? "");
+      setEditEmail(user.email ?? "");
       setEditName(user.name ?? "");
       setProfileError(null);
       setPasswordError(null);
@@ -66,11 +68,20 @@ export function NavProfile() {
   };
 
   const handleSaveProfile = async () => {
+    const emailTrim = editEmail.trim().toLowerCase();
+    if (!emailTrim || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim)) {
+      setProfileError("Please enter a valid email address.");
+      return;
+    }
     setProfileSaving(true);
     setProfileError(null);
     clearError();
     try {
-      await updateProfile({ name: editName.trim(), identifier: editIdentifier.trim() });
+      await updateProfile({
+        name: editName.trim(),
+        identifier: editIdentifier.trim(),
+        email: emailTrim,
+      });
     } catch (e: any) {
       setProfileError(e?.message ?? "Update failed");
     } finally {
@@ -199,6 +210,9 @@ export function NavProfile() {
                   <p className="truncate text-sm text-gray-500">
                     {user?.identifier ?? "—"}
                   </p>
+                  {user?.email && (
+                    <p className="truncate text-xs text-gray-400">{user.email}</p>
+                  )}
                   <span className="mt-1.5 inline-flex rounded-full bg-gray-200/80 px-2.5 py-0.5 text-xs font-medium text-gray-700">
                     {user?.role?.replace("_", " ") ?? "—"}
                   </span>
@@ -223,6 +237,20 @@ export function NavProfile() {
                       className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
                       placeholder="e.g. john.doe"
                       autoComplete="username"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="profile-email" className="block text-xs font-medium text-gray-500">
+                      Email
+                    </label>
+                    <input
+                      id="profile-email"
+                      type="email"
+                      value={editEmail}
+                      onChange={(e) => setEditEmail(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                      placeholder="you@example.com"
+                      autoComplete="email"
                     />
                   </div>
                   <div>

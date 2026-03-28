@@ -7,7 +7,7 @@ interface UsersEditModalProps {
   user: UserListItem | null;
   onClose: () => void;
   onSuccess: () => void;
-  onSubmit: (id: string, data: { name?: string; identifier?: string }) => Promise<void>;
+  onSubmit: (id: string, data: { name?: string; identifier?: string; email?: string }) => Promise<void>;
 }
 
 export function UsersEditModal({
@@ -19,6 +19,7 @@ export function UsersEditModal({
 }: UsersEditModalProps) {
   const [name, setName] = useState("");
   const [identifier, setIdentifier] = useState("");
+  const [email, setEmail] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -26,6 +27,7 @@ export function UsersEditModal({
     if (user) {
       setName(user.name);
       setIdentifier(user.identifier);
+      setEmail(user.email ?? "");
       setError("");
     }
   }, [user]);
@@ -48,9 +50,14 @@ export function UsersEditModal({
       setError("Identifier can only contain letters, numbers, dots, hyphens, and underscores.");
       return;
     }
+    const emailTrim = email.trim().toLowerCase();
+    if (!emailTrim || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim)) {
+      setError("A valid email is required.");
+      return;
+    }
     setSubmitting(true);
     try {
-      await onSubmit(user.id, { name: nameTrim, identifier: idTrim });
+      await onSubmit(user.id, { name: nameTrim, identifier: idTrim, email: emailTrim });
       onSuccess();
       onClose();
     } catch (err: unknown) {
@@ -121,6 +128,20 @@ export function UsersEditModal({
             <p className="mt-0.5 text-xs text-gray-500">
               Letters, numbers, dots, hyphens, underscores. Min 3 characters.
             </p>
+          </div>
+          <div>
+            <label htmlFor="edit-email" className="mb-1 block text-sm font-medium text-gray-700">
+              Email
+            </label>
+            <input
+              id="edit-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+              autoComplete="email"
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
+            />
           </div>
           <div className="flex gap-2 pt-2">
             <button

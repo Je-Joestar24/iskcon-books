@@ -4,7 +4,7 @@ import { Eye, EyeOff, BookOpen } from "lucide-react";
 import { useAuthStore } from "../stores/authStore";
 
 export default function LoginPage() {
-  const [identifier, setIdentifier] = useState("");
+  const [loginId, setLoginId] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const { login, isLoading, error, clearError, isAuthenticated } = useAuthStore();
@@ -14,9 +14,9 @@ export default function LoginPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!identifier.trim() || !password.trim()) return;
+    if (!loginId.trim() || !password.trim()) return;
     try {
-      await login(identifier.trim(), password);
+      await login(loginId.trim(), password);
       navigate("/distribute");
     } catch {}
   };
@@ -39,16 +39,21 @@ export default function LoginPage() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Identifier</label>
+              <label htmlFor="login-identifier-or-email" className="mb-1 block text-sm font-medium text-gray-700">
+                Username or email
+              </label>
               <input
+                id="login-identifier-or-email"
                 type="text"
-                value={identifier}
-                onChange={(e) => { setIdentifier(e.target.value); clearError(); }}
+                value={loginId}
+                onChange={(e) => { setLoginId(e.target.value); clearError(); }}
                 autoComplete="username"
                 autoCapitalize="off"
                 className="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
-                placeholder="Enter your username"
+                placeholder="Username or email address"
+                aria-label="Username or email for sign in"
               />
+              <p className="mt-1 text-xs text-gray-500">Use your username, or the email you registered with.</p>
             </div>
 
             <div>
@@ -78,7 +83,7 @@ export default function LoginPage() {
 
             <button
               type="submit"
-              disabled={isLoading || !identifier.trim() || !password.trim()}
+              disabled={isLoading || !loginId.trim() || !password.trim()}
               className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-primary-dark disabled:opacity-50"
             >
               {isLoading ? "Signing in..." : "Sign In"}

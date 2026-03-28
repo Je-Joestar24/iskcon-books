@@ -64,7 +64,7 @@ export function UsersTable({
       <div className="hidden overflow-x-auto md:block">
       <div className="overflow-x-auto">
         <table
-          className="w-full min-w-[640px] border-collapse"
+          className="w-full min-w-[760px] border-collapse"
           role="table"
           aria-label="Users list"
         >
@@ -81,6 +81,12 @@ export function UsersTable({
                 className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600"
               >
                 Identifier
+              </th>
+              <th
+                scope="col"
+                className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600"
+              >
+                Email
               </th>
               <th
                 scope="col"
@@ -119,6 +125,9 @@ export function UsersTable({
                     <span className="font-medium text-gray-900">{u.name}</span>
                   </td>
                   <td className="px-4 py-3 text-gray-600">@{u.identifier}</td>
+                  <td className="max-w-[200px] truncate px-4 py-3 text-sm text-gray-600" title={u.email}>
+                    {u.email ?? "—"}
+                  </td>
                   <td className="px-4 py-3">
                     <select
                       value={u.role}
@@ -198,6 +207,11 @@ export function UsersTable({
                 <div>
                   <p className="font-medium text-gray-900">{u.name}</p>
                   <p className="text-sm text-gray-500">@{u.identifier}</p>
+                  {u.email && (
+                    <p className="truncate text-xs text-gray-400" title={u.email}>
+                      {u.email}
+                    </p>
+                  )}
                 </div>
                 <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${statusClass}`}>
                   {u.status}
