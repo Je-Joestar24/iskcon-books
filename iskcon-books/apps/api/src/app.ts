@@ -7,6 +7,7 @@ import { env, connectDatabase } from "./config";
 import { errorHandler } from "./middleware";
 
 import authRoutes from "./modules/auth/auth.routes";
+import resetPasswordRoutes from "./modules/resetpassword/resetpassword.routes";
 import usersRoutes from "./modules/users/users.routes";
 import booksRoutes from "./modules/books/books.routes";
 import distributionsRoutes from "./modules/distributions/distributions.routes";
@@ -32,6 +33,7 @@ app.get("/api/health", (_req, res) => {
 
 // API routes
 app.use("/api/auth", authRoutes);
+app.use("/api/reset-password", resetPasswordRoutes);
 app.use("/api/users", usersRoutes);
 app.use("/api/books", booksRoutes);
 app.use("/api/distributions", distributionsRoutes);
